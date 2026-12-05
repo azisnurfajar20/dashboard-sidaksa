@@ -68,8 +68,8 @@ export function createGoogleSource(config:Config,deps:{request?:Requester;sleep?
     const deadline=Date.now()+(deps.requestBudgetMs??30_000);
     const base=`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(config.spreadsheetId)}`;
     const metadata=await get(base,{fields:'properties(locale),sheets(properties(title,gridProperties(rowCount,columnCount)))'},deadline) as Metadata;
-    // Read every approved optional tab that currently exists. A missing tab must not
-    // hide another approved tab, or force the operational sheets to fail.
+    // Read every requested optional tab that currently exists. A missing tab must not
+    // hide another requested tab or prevent the operational sheets from loading.
     for(const name of REQUIRED_TABS){const matches=metadata.sheets?.filter(s=>s.properties.title===name);if(matches?.length!==1)throw new ApiError(503,'SOURCE_SCHEMA','Tab Google Sheets wajib tidak tersedia.');}
     const availableReferences=referenceTabs.filter(name=>metadata.sheets?.filter(s=>s.properties.title===name).length===1);
     const names=[...REQUIRED_TABS,...availableReferences];

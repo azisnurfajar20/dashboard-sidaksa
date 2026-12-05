@@ -82,7 +82,7 @@ describe('SIDAKSA on Vercel without a separate server', () => {
     await otherInstance.get(`/api/overview?snapshotId=${sync.body.snapshot.id}`).set(...signed('leader')).expect(200);
     await otherInstance.get('/api/candidates?limit=1').set(...signed('leader')).expect(200).expect(r => expect(r.body.rows[0]).not.toHaveProperty('phone'));
     await otherInstance.get('/api/overview?snapshotId=stale').set(...signed('leader')).expect(409);
-    await otherInstance.get('/api/departures').set(...signed('leader')).expect(503);
+    await otherInstance.get('/api/departures').set(...signed('leader')).expect(200);
     expect(loader).toHaveBeenCalledTimes(2);
     await otherInstance.get('/api/audit').set(...signed('admin')).expect(200).expect(r => expect(r.body.rows.map((x: { action: string }) => x.action)).toContain('sync.refresh'));
   });
@@ -134,9 +134,9 @@ describe('SIDAKSA on Vercel without a separate server', () => {
     } finally { release(); }
   });
 
-  it('serves every operational read directly from Sheets when private persistence is absent', async () => {
+  it('serves operational reads, including the automatic departure roster, without persistence', async () => {
     const { hosted, storage } = await hostedModules();
-    const sourceConfig = { ...config, referenceTabs: ['Crew List Departure'] };
+    const sourceConfig = { ...config, referenceTabs: [] };
     const loader = vi.fn(async () => raw);
     const create = () => hosted.createVercelDataHandler({
       ...auth, config: sourceConfig, stateStore: storage.createSupabaseStateAdapter(null), loader, now,
@@ -155,7 +155,7 @@ describe('SIDAKSA on Vercel without a separate server', () => {
     expect(loader).not.toHaveBeenCalled();
 
     const status = await api.get('/api/status').set(...signed('admin')).expect(200);
-    expect(status.body).toMatchObject({ persistenceAvailable: false, snapshot: { source: 'google-sheets' } });
+    expect(status.body).toMatchObject({ persistenceAvailable: false, snapshot: { source: 'google-sheets', counts: { crewRows: 1, funnelRows: null } } });
     await api.get('/api/dictionaries').set(...signed('admin')).expect(200);
     await api.get('/api/overview').set(...signed('leader')).expect(200);
     const applications = await api.get('/api/applications?limit=1').set(...signed('leader')).expect(200);
@@ -221,16 +221,15 @@ describe('SIDAKSA on Vercel without a separate server', () => {
     } finally { release(); }
   });
 
-  it('ignores mappings from a different spreadsheet and reads only configured reference tabs', async () => {
+  it('ignores mappings from a different spreadsheet and reads the automatic roster', async () => {
     const { hosted, storage } = await hostedModules(); const { adapter } = fixtureStateAdapter();
     const oldState = await storage.openSupabaseState({ stateAdapter: adapter, config, now });
     await oldState.update((state: any) => {
       state.mappingSource = { source: 'google-sheets', spreadsheetId: 'OLD_SPREADSHEET_ID' };
       state.mappings = [{ id: 'legacy', kind: 'agent', alias: 'Legacy alias', targetId: 'AG_1', reason: 'Old source', createdAt: now().toISOString(), createdBy: 'admin' }];
     });
-    const sourceConfig = { ...config, referenceTabs: ['Crew List Departure'] };
     const loader = vi.fn(async () => raw);
-    const api = http(await hosted.createVercelDataHandler({ ...auth, config: sourceConfig, stateStore: adapter, loader, now, persistenceConfigured: true }));
+    const api = http(await hosted.createVercelDataHandler({ ...auth, config, stateStore: adapter, loader, now, persistenceConfigured: true }));
     const status = await api.get('/api/status').set(...signed('admin')).expect(200);
     expect(status.body.persistenceAvailable).toBe(false);
     expect(status.body.referenceTabs).toEqual(['Crew List Departure']);

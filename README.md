@@ -90,7 +90,7 @@ Untuk pembacaan data utama, atur di environment **Production**:
 
 Database hanya diperlukan untuk mempertahankan mapping manual, tinjauan/catatan, audit, dan pengaturan yang disimpan. Untuk mengaktifkannya, terapkan `supabase/migrations/202612050001_sidaksa_private_state.sql` dan isi `SUPABASE_SECRET_KEY` server-side. Preview dapat memakai project/database terpisah melalui `SIDAKSA_PREVIEW_SUPABASE_URL` dan `SIDAKSA_PREVIEW_SUPABASE_SECRET_KEY`. Migration dan secret tersebut tidak dibutuhkan untuk login atau initial Google Sheets reads.
 
-Tab `Crew List Departure` dan `Funnel Rekap` hanya dipakai setelah admin menyetujuinya. Tab yang disetujui tetapi tidak tersedia tidak menggagalkan data utama; halaman yang membutuhkan tab itu menampilkan status tidak tersedia. Untuk jadwal otomatis opsional, atur `SIDAKSA_CRON_ENABLED=true` dan `CRON_SECRET` acak (minimal 24 karakter). Cron bawaan berjalan harian (`00:00 UTC`); tidak ada background process permanen atau ketergantungan pada filesystem `/tmp`.
+Tab `Crew List Departure` dibaca otomatis jika tersedia. Admin dapat mengaktifkan `Funnel Rekap` secara terpisah. Tab tambahan yang hilang tidak menggagalkan pembacaan data utama. Untuk jadwal otomatis opsional, atur `SIDAKSA_CRON_ENABLED=true` dan `CRON_SECRET` acak (minimal 24 karakter). Cron bawaan berjalan harian (`00:00 UTC`); tidak ada background process permanen atau ketergantungan pada filesystem `/tmp`.
 
 ## Sumber dan ketepatan data
 
@@ -101,7 +101,7 @@ Empat tab wajib:
 - `Data Company`
 - `Proses Rekrutment`
 
-Dua tab pembanding (`Crew List Departure`, `Funnel Rekap`) tidak diaktifkan otomatis. Admin dapat menyetujuinya secara eksplisit melalui konfigurasi/pengaturan. Data referensi yang belum dibaca bukan angka nol.
+Catatan Keberangkatan menampilkan roster dari `Crew List Departure` tanpa persetujuan tab. Persetujuan `Funnel Rekap` dapat diatur lewat konfigurasi atau Pengaturan. Data referensi yang belum tersedia ditampilkan terpisah dari angka nol.
 
 - Satu kandidat dapat mempunyai banyak lamaran.
 - Status kosong tidak disamakan dengan In Progress.

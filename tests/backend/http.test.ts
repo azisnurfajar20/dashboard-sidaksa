@@ -88,12 +88,14 @@ describe('HTTP snapshot reads and privacy', () => {
     await get(app, '/api/issues?severity=bad').expect(400);
     await get(app, '/api/candidates/DK_001?role=admin').expect(400);
   });
-  it('withdraws optional-reference results immediately when their approval is removed', async () => {
-    const { app } = await setup({ references: ['Crew List Departure'] });
-    expect((await get(app, '/api/overview').expect(200)).body.metrics.find((m: { key: string }) => m.key === 'crew').value).toBe(1);
+  it('keeps the departure roster when optional-reference approval is removed', async () => {
+    const { app } = await setup({ references: ['Crew List Departure', 'Funnel Rekap'] });
+    const before = await get(app, '/api/status').expect(200);
+    expect(before.body.snapshot.counts).toMatchObject({ crewRows: 1, funnelRows: 1 });
     await request(app).put('/api/settings').set('Authorization', 'Bearer admin').set('Origin', origin).send({ referenceTabs: [], syncIntervalMinutes: 15, retentionDays: 30 }).expect(200);
-    await get(app, '/api/departures').expect(503);
-    expect((await get(app, '/api/overview').expect(200)).body.metrics.find((m: { key: string }) => m.key === 'crew').value).toBeNull();
+    await get(app, '/api/departures').expect(200).expect(r => expect(r.body.rows).toHaveLength(1));
+    const after = await get(app, '/api/status').expect(200);
+    expect(after.body.snapshot.counts).toMatchObject({ crewRows: 1, funnelRows: null });
   });
   it('refuses fixture cache unless the factory explicitly permits it and never treats missing references as zero', async () => {
     const production = await setup({ fixture: false });

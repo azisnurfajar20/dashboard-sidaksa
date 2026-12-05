@@ -146,13 +146,13 @@ describe('real browser operational flows (isolated injected fixture API only)', 
     expect(await page.getByTestId('detail-modal').getByRole('link', { name: /mapping eksplisit/ }).getAttribute('href')).toContain('/pengaturan');
     await close();
   }, 45000);
-  it('treats unapproved departure references as unavailable, then filters only the record dates when approved', async () => {
+  it('handles a missing departure roster and filters record dates without approval', async () => {
     sourceStatus.referenceTabs = []; sourceStatus.snapshot!.counts.crewRows = null;
     await go('/keberangkatan');
     await page.getByTestId('departures-unavailable').waitFor();
     expect(await page.getByTestId('departures-unavailable').textContent()).toContain('bukan nol');
     expect(requests.some(r => r.path.startsWith('/api/departures'))).toBe(false);
-    sourceStatus = structuredClone(status); await page.reload();
+    sourceStatus = { ...structuredClone(status), referenceTabs: [] }; await page.reload();
     await page.getByTestId('filter-from').fill('2026-11-01'); await page.getByTestId('filter-to').fill('2026-11-30'); await page.getByTestId('filter-apply').click();
     await eventually(() => requests.some(r => r.path.startsWith('/api/departures?') && r.path.includes('from=2026-11-01')));
     await page.getByText('November 2026', { exact: true }).waitFor();

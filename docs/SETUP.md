@@ -54,7 +54,7 @@ GOOGLE_APPLICATION_CREDENTIALS=
 GOOGLE_REFERENCE_TABS=[]
 ```
 
-Empat tab wajib: `Data Kandidat`, `Data Mitra Agent`, `Data Company`, `Proses Rekrutment`. Header wajib divalidasi oleh aplikasi. Dua tab pembanding (`Crew List Departure`, `Funnel Rekap`) hanya dibaca setelah disetujui secara eksplisit melalui konfigurasi/pengaturan admin. Belum tersedia tidak ditampilkan sebagai angka nol.
+Empat tab wajib: `Data Kandidat`, `Data Mitra Agent`, `Data Company`, `Proses Rekrutment`. Header wajib divalidasi oleh aplikasi. Tab `Crew List Departure` otomatis dibaca jika tersedia. `Funnel Rekap` dapat diaktifkan lewat konfigurasi atau Pengaturan. Belum tersedia tidak ditampilkan sebagai angka nol.
 
 Jika organisasi menggunakan Application Default Credentials, jalur tersebut harus benar-benar disiapkan pada lingkungan server sebelum `GOOGLE_USE_ADC=true`. Jangan menganggap flag itu menghasilkan kredensial.
 

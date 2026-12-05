@@ -3,14 +3,31 @@ import type { Application, Candidate, DataIssue, Departure, MappingDecision, Par
 import { parseDate } from './dates.js';
 
 export const REQUIRED_TABS = ['Data Kandidat', 'Data Mitra Agent', 'Data Company', 'Proses Rekrutment'];
-export const REFERENCE_TABS = ['Crew List Departure', 'Funnel Rekap'];
+const DEPARTURE_TAB = 'Crew List Departure';
+export const REFERENCE_TABS = [DEPARTURE_TAB, 'Funnel Rekap'];
+
+export function sourceReferenceTabs(configuredTabs: readonly string[]): string[] {
+  return configuredTabs.includes(DEPARTURE_TAB) ? [...configuredTabs] : [DEPARTURE_TAB, ...configuredTabs];
+}
+
+export function availableReferenceTabs(raw: RawWorkbook, requestedTabs: readonly string[]): string[] {
+  return requestedTabs.filter(name => {
+    if (!raw.sheets.some(sheet => sheet.name === name)) return false;
+    if (name === DEPARTURE_TAB) {
+      // A missing roster header must not interrupt the operational data read.
+      try { access(raw, name); }
+      catch (error) { if (error instanceof SchemaError) return false; throw error; }
+    }
+    return true;
+  });
+}
 export const NORMALIZATION_REVISION = 'be001-verified-attributes-v1';
 const schemas: Record<string, string[]> = {
   'Data Kandidat': ['ID_Kandidat','Nama Peserta','Jenis Kelamin','Tahun Lulus','Asal Sekolah','Asal Daerah'],
   'Data Mitra Agent': ['Id_Agent','Nama Agent','Negara','Status'],
   'Data Company': ['Id_Company','Nama Company','Agent','Negara','Hotel/Kapal Pesiar','Status Kerja Sama'],
   'Proses Rekrutment': ['Tanggal Apply','ID Kandidat','Nama Kandidat','Tahun Lulus','Agent','Company','Negara','Basis Kerja','Posisi Dilamar','Tanggal Interview Agent','Interview Agent','Tanggal Interview User','Interview User','Final Result','Status Proses','Tanggal Join'],
-  'Crew List Departure': ['Nama','Posisi','Agent','Company','Tanggal Berangkat','Basis Kerja','Tahun Lulus'],
+  [DEPARTURE_TAB]: ['Nama','Posisi','Agent','Company','Tanggal Berangkat','Basis Kerja','Tahun Lulus'],
   'Funnel Rekap': ['Id Kandidat','Status Proses','Stage','Agent'],
 };
 export class SchemaError extends Error { constructor(message: string) { super(message); this.name='SchemaError'; } }
@@ -117,7 +134,7 @@ export function normalizeWorkbook(raw: RawWorkbook, options: NormalizeOptions = 
     }
   }
   const departures:Departure[]=[];
-  const crew=tabs['Crew List Departure'];
+  const crew=tabs[DEPARTURE_TAB];
   if (crew) for (const r of crew.rows.filter(r=>has(crew.val(r,'Nama')))) {
     const date=parseDate(crew.cell(r,'Tanggal Berangkat'));
     const departure:Departure={id:`${id}:crew:${r.rowNumber}`,name:crew.val(r,'Nama'),position:crew.val(r,'Posisi'),agent:crew.val(r,'Agent'),company:crew.val(r,'Company'),date,workBase:crew.val(r,'Basis Kerja'),graduationYear:graduation(crew.val(r,'Tahun Lulus')).graduationYear,status:/menunggu jadwal/i.test(date.raw)?'waiting':date.precision==='month'?'month-only':date.precision==='day'?'recorded':'unknown',confirmed:false,source:{sheet:crew.sheet.name,row:r.rowNumber},issueCodes:[]};

@@ -11,7 +11,7 @@ import { publicConfig, type Config } from './config.js';
 import { createGoogleSource } from './google.js';
 import { assertMappingSource, createStore, type Store } from './store.js';
 import { createSyncService, type SyncService } from './sync.js';
-import { REQUIRED_TABS, normalizeWorkbook } from './domain/normalize.js';
+import { REFERENCE_TABS, REQUIRED_TABS, normalizeWorkbook, sourceReferenceTabs } from './domain/normalize.js';
 import { applicationsFor, candidatesFor, csvExport, departuresFor, dictionaries, meta, overview, partnersFor, type ExportKind } from './domain/query.js';
 
 const sensitiveFields = new Set(['phone', 'photo', 'notes', 'contact', 'address', 'details', 'reviewNote']);
@@ -181,11 +181,10 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
       const review = reviews.get(issue.id);
       return review ? { ...issue, status: review.status, reviewNote: review.note, reviewedAt: review.at, reviewedBy: review.by } : issue;
     });
-    const approved = new Set(state.settings.referenceTabs);
-    if (!approved.has('Crew List Departure')) { snapshot.departures = []; snapshot.counts.crewRows = null; snapshot.referenceStats.crewRows = null; }
+    const approved = new Set(sourceReferenceTabs(state.settings.referenceTabs));
     if (!approved.has('Funnel Rekap')) { snapshot.counts.funnelRows = null; snapshot.referenceStats.funnelRows = null; }
     snapshot.referenceStats.approvedReferenceTabs = snapshot.referenceStats.approvedReferenceTabs.filter(t => approved.has(t));
-    snapshot.issues = snapshot.issues.filter(i => !['Crew List Departure', 'Funnel Rekap'].includes(i.source.sheet) || approved.has(i.source.sheet));
+    snapshot.issues = snapshot.issues.filter(i => !REFERENCE_TABS.includes(i.source.sheet) || approved.has(i.source.sheet));
     cachedSnapshot = snapshot;
     return snapshot;
   };
@@ -196,12 +195,12 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
     return value;
   };
   const requireCrew = (s: Snapshot) => {
-    if (!store.read().settings.referenceTabs.includes('Crew List Departure') || !s.referenceStats.approvedReferenceTabs.includes('Crew List Departure')) throw new ApiError(503, 'REFERENCE_UNAVAILABLE', 'Tab referensi Crew List Departure belum tersedia atau belum disetujui.');
+    if (s.counts.crewRows === null) throw new ApiError(503, 'REFERENCE_UNAVAILABLE', 'Tab Crew List Departure belum tersedia. Periksa tab dan header di Google Sheets.');
   };
   app.get('/api/status', noQuery, (_req, res) => {
     const state = store.read(), s = currentSnapshot();
     const syncState = !s && state.snapshot ? { ...state.sync, lastSuccessAt: null, state: state.sync.state === 'ok' ? 'never' as const : state.sync.state, message: state.sync.message || 'Cache bukan snapshot Google Sheets untuk sumber aktif; sinkronisasi diperlukan.' } : state.sync;
-    res.json({ sourceMode: 'google-sheets', authConfigured: config.authConfigured, sheetsConfigured: config.sheetsConfigured, persistenceAvailable: options.hostedData ? res.locals.sidaksaPersistenceAvailable === true : true, ...(options.hostedData ? { persistenceConfigured: res.locals.sidaksaPersistenceConfigured === true } : {}), spreadsheetId: config.spreadsheetId, requiredTabs: REQUIRED_TABS, referenceTabs: state.settings.referenceTabs, sync: syncState, snapshot: s ? { id: s.id, source: s.source, createdAt: s.createdAt, counts: s.counts, issueCount: s.issues.length } : null });
+    res.json({ sourceMode: 'google-sheets', authConfigured: config.authConfigured, sheetsConfigured: config.sheetsConfigured, persistenceAvailable: options.hostedData ? res.locals.sidaksaPersistenceAvailable === true : true, ...(options.hostedData ? { persistenceConfigured: res.locals.sidaksaPersistenceConfigured === true } : {}), spreadsheetId: config.spreadsheetId, requiredTabs: REQUIRED_TABS, referenceTabs: sourceReferenceTabs(state.settings.referenceTabs), sync: syncState, snapshot: s ? { id: s.id, source: s.source, createdAt: s.createdAt, counts: s.counts, issueCount: s.issues.length } : null });
   });
   app.get('/api/dictionaries', noQuery, (_req, res) => { res.json(dictionaries(snapshot())); });
   app.get('/api/overview', (req, res) => { const query = parseQuery(req.query, applicationFilters); res.json(overview(snapshot(query), query.filters)); });

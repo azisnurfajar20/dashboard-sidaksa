@@ -14,7 +14,7 @@ import {
   type Store,
   type StoredState,
 } from './store.js';
-import { normalizeWorkbook, REQUIRED_TABS, SchemaError } from './domain/normalize.js';
+import { availableReferenceTabs, normalizeWorkbook, REQUIRED_TABS, SchemaError, sourceReferenceTabs } from './domain/normalize.js';
 import type { RawWorkbook, Snapshot, SyncState } from '../shared/contracts.js';
 
 import {
@@ -219,7 +219,7 @@ export async function createVercelDataHandler(
         try {
           const raw = rawWorkbookSchema.parse(await loader(referenceTabs));
           if (raw.source !== 'google-sheets' || raw.spreadsheetId !== config.spreadsheetId) throw new ApiError(503, 'SOURCE_MISMATCH', 'Respons sumber tidak cocok dengan spreadsheet SIDAKSA.');
-          const availableReferences = referenceTabs.filter(name => raw.sheets.some(sheet => sheet.name === name));
+          const availableReferences = availableReferenceTabs(raw, referenceTabs);
           normalizeWorkbook(raw, { referenceTabs: availableReferences, mappings: [], stableSnapshotId: true });
           workbookCache.set(key, { raw, loadedAt: now().getTime() });
           return { raw, stale: false };
@@ -244,15 +244,17 @@ export async function createVercelDataHandler(
     }
   };
 
-  const readConfiguredWorkbook = async (referenceTabs: string[], force = false): Promise<{ raw: RawWorkbook; stale: boolean; unavailableReferences: string[] }> => {
+  const readConfiguredWorkbook = async (configuredTabs: string[], force = false) => {
+    const referenceTabs = sourceReferenceTabs(configuredTabs);
     try {
       const result = await readWorkbook(referenceTabs, force);
-      const missing = referenceTabs.filter(name => !result.raw.sheets.some(sheet => sheet.name === name));
-      return { ...result, unavailableReferences: missing };
+      const availableReferences = availableReferenceTabs(result.raw, referenceTabs);
+      const unavailableReferences = referenceTabs.filter(name => !availableReferences.includes(name));
+      return { ...result, availableReferences, unavailableReferences };
     } catch (error) {
-      if (referenceTabs.length && error instanceof ApiError && error.code === 'REFERENCE_TAB_UNAVAILABLE') {
+      if (error instanceof ApiError && error.code === 'REFERENCE_TAB_UNAVAILABLE') {
         const requiredOnly = await readWorkbook([], force);
-        return { ...requiredOnly, unavailableReferences: [...referenceTabs] };
+        return { ...requiredOnly, availableReferences: [], unavailableReferences: referenceTabs };
       }
       throw error;
     }
@@ -349,8 +351,7 @@ export async function createVercelDataHandler(
       const references = before.settings.referenceTabs;
       const loaded = await readConfiguredWorkbook(references, true);
       assertMappingSource(before, loaded.raw);
-      const availableReferences = references.filter(name => loaded.raw.sheets.some(sheet => sheet.name === name));
-      const snapshot = normalizeWorkbook(loaded.raw, { referenceTabs: availableReferences, mappings: before.mappings, stableSnapshotId: true });
+      const snapshot = normalizeWorkbook(loaded.raw, { referenceTabs: loaded.availableReferences, mappings: before.mappings, stableSnapshotId: true });
       const at = now().toISOString();
       await current().update(state => {
         state.raw = loaded.raw;
@@ -407,9 +408,8 @@ export async function createVercelDataHandler(
       const base = persistenceAvailable && saved
         ? saved
         : emptyStoredState({ referenceTabs: config.referenceTabs, syncIntervalMinutes: config.syncIntervalMinutes, retentionDays: config.retentionDays });
-      const availableReferences = base.settings.referenceTabs.filter(name => loaded.raw.sheets.some(sheet => sheet.name === name));
       const snapshot: Snapshot = normalizeWorkbook(loaded.raw, {
-        referenceTabs: availableReferences,
+        referenceTabs: loaded.availableReferences,
         mappings: base.mappings,
         stableSnapshotId: true,
       });
@@ -474,7 +474,7 @@ export async function createVercelDataHandler(
       try {
         const elapsed = lastCronAt === null ? Infinity : now().getTime() - lastCronAt;
         if (elapsed >= config.syncIntervalMinutes * 60_000) {
-          await readWorkbook(config.referenceTabs, true);
+          await readConfiguredWorkbook(config.referenceTabs, true);
           lastCronAt = now().getTime();
         }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SyncState } from '../shared/contracts.js';
 import { ApiError } from './auth.js';
-import { normalizeWorkbook } from './domain/normalize.js';
+import { availableReferenceTabs, normalizeWorkbook, sourceReferenceTabs } from './domain/normalize.js';
 import type { SourceLoader } from './google.js';
 import { assertMappingSource, rawWorkbookSchema, type Store } from './store.js';
 
@@ -46,10 +46,11 @@ export function createSyncService(options: SyncOptions): SyncService {
         await store.update(s => { s.sync = { ...s.sync, state: 'running', lastAttemptAt: now().toISOString(), nextRunAt: null, message: null }; });
         try {
           const state = store.read();
-          const raw = rawWorkbookSchema.parse(await loader([...state.settings.referenceTabs]));
+          const references = sourceReferenceTabs(state.settings.referenceTabs);
+          const raw = rawWorkbookSchema.parse(await loader(references));
           if (raw.source !== 'google-sheets' && !options.allowFixtureForTests) throw new Error('Source mode rejected');
           assertMappingSource(state, raw);
-          const snapshot = normalizeWorkbook(raw, { referenceTabs: state.settings.referenceTabs, mappings: state.mappings });
+          const snapshot = normalizeWorkbook(raw, { referenceTabs: availableReferenceTabs(raw, references), mappings: state.mappings });
           await store.publish(raw, snapshot, actor);
         } catch (error) {
           const unconfigured = error instanceof ApiError && error.code === 'SHEETS_UNCONFIGURED';
