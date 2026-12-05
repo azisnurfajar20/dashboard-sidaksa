@@ -40,12 +40,13 @@ const auth = { authenticate: async (token: string) => {
 describe('SIDAKSA on Vercel without a separate server', () => {
   it('uses linked OIDC storage and keeps production credentials out of preview', async () => {
     const { storage } = await hostedModules();
-    const env = { BLOB_STORE_ID: 'fixture-production', BLOB_READ_WRITE_TOKEN: 'legacy-fixture' };
-    expect(storage.privateBlobCredentials(env, false)).toEqual({ storeId: 'fixture-production' });
+    const env = { BLOB_STORE_ID: 'fixture-production', BLOB_READ_WRITE_TOKEN: 'legacy-fixture', VERCEL_OIDC_TOKEN: 'fixture-oidc' };
+    expect(storage.privateBlobCredentials(env, false)).toEqual({ storeId: 'fixture-production', oidcToken: 'fixture-oidc' });
     expect(storage.privateBlobCredentials(env, true)).toBeNull();
-    expect(storage.privateBlobCredentials({ ...env, SIDAKSA_PREVIEW_BLOB_STORE_ID: 'fixture-preview' }, true)).toEqual({ storeId: 'fixture-preview' });
+    expect(storage.privateBlobCredentials({ ...env, SIDAKSA_PREVIEW_BLOB_STORE_ID: 'fixture-preview', SIDAKSA_PREVIEW_VERCEL_OIDC_TOKEN: 'preview-oidc' }, true)).toEqual({ storeId: 'fixture-preview', oidcToken: 'preview-oidc' });
     expect(storage.privateBlobCredentials({ BLOB_READ_WRITE_TOKEN: 'legacy-fixture' }, false)).toEqual({ token: 'legacy-fixture' });
-    await expect(storage.createPrivateBlob(null).read('fixture')).rejects.toMatchObject({ code: 'STORE_UNAVAILABLE' });
+    const absent = storage.createPrivateBlob(null);
+    await expect(absent.read('fixture')).rejects.toMatchObject({ code: 'STORE_UNAVAILABLE' });
   });
   it('preserves settings and a Google snapshot across cold starts; keeps data behind Supabase roles', async () => {
     const { hosted } = await hostedModules(); const { blob } = fixtureBlob();

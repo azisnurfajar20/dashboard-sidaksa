@@ -11,10 +11,10 @@ import type { Store } from './store.js';
 import { createSyncService } from './sync.js';
 
 import {
-  createPrivateBlob as createSheetsStore,
+  createPrivateBlob,
   openVercelStore,
-  privateBlobCredentials as sheetsStoreCredentials,
-  type PrivateBlob as SheetsStore,
+  privateBlobCredentials,
+  type PrivateBlob,
 } from './vercel-store.js';
 
 import {
@@ -147,9 +147,7 @@ export function resolveDataRequest(url: string) {
 export interface VercelDataOptions {
   config: Config;
 
-  // Nama properti dipertahankan untuk kompatibilitas.
-  // Implementasinya sekarang menggunakan Google Sheets.
-  blob: SheetsStore;
+  blob: PrivateBlob;
 
   loader: SourceLoader;
   authenticate?: Authenticator;
@@ -187,13 +185,7 @@ export async function createVercelDataHandler(
   const current = () => {
     const store = active.getStore();
 
-    if (!store) {
-      throw new ApiError(
-        503,
-        'STORE_UNAVAILABLE',
-        'Penyimpanan Google Sheets SIDAKSA belum tersedia.'
-      );
-    }
+    if (!store) throw new ApiError(503, 'STORE_UNAVAILABLE', 'Penyimpanan privat SIDAKSA tidak tersedia.');
 
     return store;
   };
@@ -430,21 +422,13 @@ async function makeRuntimeHandler(
     );
   }
 
-  // Penyimpanan internal berbasis Google Sheets.
-  // Tidak membutuhkan Vercel Blob.
+  // The private state store is distinct from the read-only Google Sheets source.
   const credentials =
-    sheetsStoreCredentials(env, preview);
+    privateBlobCredentials(env, preview);
 
-  if (!credentials) {
-    throw new ApiError(
-      503,
-      'HOSTED_DATA_UNCONFIGURED',
-      'URL atau secret Google Sheets Store belum dikonfigurasi.'
-    );
-  }
-
-  const sheetsStore =
-    createSheetsStore(credentials);
+  // Auth and source reads remain available even if the private state store
+  // is not configured; stateful data routes return STORE_UNAVAILABLE.
+  const sheetsStore = createPrivateBlob(credentials);
 
   const cronSecret =
     !preview &&
@@ -456,8 +440,6 @@ async function makeRuntimeHandler(
   return createVercelDataHandler({
     config,
 
-    // Nama properti lama dipertahankan
-    // agar kompatibel dengan pengujian backend.
     blob: sheetsStore,
 
     loader: createGoogleSource(config, {

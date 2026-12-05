@@ -28,7 +28,7 @@ export function safeApiMessage(
   // Konflik perubahan data.
   if (status === 409) {
     if (code === 'AMBIGUOUS_ID') {
-      return 'ID sumber berulang atau ambigu. Tinjau masalah identitas pada Kualitas Data.';
+      return 'ID sumber berulang atau ambigu. Tinjau masalah identitas pada halaman Kualitas data.';
     }
 
     if (
@@ -55,13 +55,9 @@ export function safeApiMessage(
   }
 
   // Konfigurasi backend Vercel.
-  if (code === 'HOSTED_DATA_UNCONFIGURED') {
-    return 'Konfigurasi backend SIDAKSA belum lengkap. Admin perlu memeriksa Environment Variables di Vercel.';
-  }
-
   // Penyimpanan internal Google Sheets.
   if (code === 'STORE_UNAVAILABLE') {
-    return 'Penyimpanan internal Google Sheets belum tersedia. Periksa koneksi Google Apps Script dan konfigurasi server.';
+    return 'Penyimpanan privat SIDAKSA sementara belum tersedia. Data sumber tidak diubah; coba lagi atau hubungi admin.';
   }
 
   if (code === 'STORE_INVALID') {
