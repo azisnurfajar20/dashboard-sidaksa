@@ -41,14 +41,16 @@ function exactPartner(value:string, rows:Partner[], mappings:MappingDecision[], 
   if (matches.length!==1 || rows.filter(r=>r.id===matches[0]!.id).length!==1 || !has(matches[0]!.name)) return null;
   return matches[0]!.id;
 }
-export interface NormalizeOptions { referenceTabs?: string[]; mappings?: MappingDecision[] }
+export interface NormalizeOptions { referenceTabs?: string[]; mappings?: MappingDecision[]; stableSnapshotId?: boolean }
 export function normalizeWorkbook(raw: RawWorkbook, options: NormalizeOptions = {}): Snapshot {
   const refs=options.referenceTabs || [];
   if (refs.some(t=>!REFERENCE_TABS.includes(t))) throw new SchemaError('Tab referensi tidak disetujui');
   if (!Number.isFinite(Date.parse(raw.fetchedAt))) throw new SchemaError('Waktu sumber tidak valid');
   const tabs=Object.fromEntries([...REQUIRED_TABS,...refs].map(name=>[name,access(raw,name)]));
-  const hash=createHash('sha256').update(JSON.stringify(raw)).digest('hex');
-  const id='s_'+createHash('sha256').update(NORMALIZATION_REVISION+'\n'+hash+JSON.stringify(options)).digest('hex').slice(0,24);
+  const identity = options.stableSnapshotId ? { ...raw, fetchedAt: undefined } : raw;
+  const hash=createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  const { stableSnapshotId: _stableSnapshotId, ...semanticOptions } = options;
+  const id='s_'+createHash('sha256').update(NORMALIZATION_REVISION+'\n'+hash+JSON.stringify(semanticOptions)).digest('hex').slice(0,24);
   const candidates:Candidate[]=tabs['Data Kandidat']!.rows.filter(r=>has(tabs['Data Kandidat']!.val(r,'ID_Kandidat'))).map(r=>{
     const v=(h:string)=>tabs['Data Kandidat']!.val(r,h);
     return {id:v('ID_Kandidat'),name:v('Nama Peserta'),gender:v('Jenis Kelamin'),...graduation(v('Tahun Lulus')),school:v('Asal Sekolah'),region:v('Asal Daerah'),phone:v('No. Handphone'),photo:v('Foto'),notes:v('Keterangan'),source:{sheet:'Data Kandidat',row:r.rowNumber},issueCodes:[]};

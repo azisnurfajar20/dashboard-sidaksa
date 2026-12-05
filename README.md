@@ -8,7 +8,7 @@ Dashboard internal akses kerja dan alumni. Implementasi MVP baca-saja berdasarka
 - Palet: **#06509B**, **#FF9001**, **#FFFFFF**.
 - Backend Node.js 22.12+ dan Express.
 - Login Supabase Auth; sumber operasional Google Sheets privat.
-- Snapshot, mapping, review, dan audit tersimpan privat di `.private/data`, bukan Supabase Database secara otomatis.
+- Untuk lokal, state privat dapat tersimpan di `.private/data`. Di Vercel, data operasional dibaca langsung dari Google Sheets; Supabase Database opsional untuk mapping, review, audit, dan perubahan yang perlu disimpan.
 
 ## Menjalankan di Windows
 
@@ -70,22 +70,27 @@ Jika menggunakan email undangan/reset password untuk produksi, siapkan custom SM
 
 ## Login di Vercel
 
-Build Vercel menayangkan `dist/client` dan menjalankan dua fungsi autentikasi dari `api/`: `GET /api/public-config` membaca konfigurasi Supabase dari environment runtime, dan `GET /api/me` memverifikasi token serta persetujuan akun di Supabase Auth. Rewrite halaman React tidak meneruskan jalur API ke `index.html`.
+Build Vercel menayangkan `dist/client` dan menjalankan fungsi API yang memeriksa token serta persetujuan akun di Supabase Auth. Rute protected membaca Google Sheets secara langsung setelah autentikasi; Supabase Database bukan persyaratan login atau data dashboard. Rewrite halaman React tidak meneruskan jalur API ke `index.html`.
 
-- Deploy ulang dari **commit yang memuat perubahan**, dengan `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY` pada environment deployment yang diuji. Tidak perlu menyalin `.env` ke Git.
-- Cek bahwa `/api/public-config` mengembalikan JSON `200` dengan `authConfigured: true`, dan `/api/me` tanpa token mengembalikan JSON `401`. Setelah itu, uji masuk memakai akun yang telah disetujui, tanpa menyalin token atau kata sandi ke laporan.
-- Fungsi tersebut menangani login. Endpoint data berjalan pada Vercel Functions dengan state persisten Supabase Database. Konfigurasi ini tidak memerlukan VPS ataupun `SIDAKSA_BACKEND_ORIGIN`.
+- Deploy ulang dari **commit yang memuat perubahan**, dengan `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `GOOGLE_SPREADSHEET_ID`, dan `GOOGLE_SERVICE_ACCOUNT_JSON` pada environment deployment yang diuji. Tidak perlu menyalin `.env` ke Git.
+- Cek `/api/public-config` (`200`, `authConfigured: true`) dan `/api/me` tanpa token (`401`). Setelah itu, uji akun yang telah disetujui. Rute data tetap protected dan membaca langsung dari Sheets setelah sesi siap.
+- Production tidak memerlukan VPS, `SIDAKSA_BACKEND_ORIGIN`, Vercel Blob, atau migration database untuk menampilkan data utama.
 
-### Mengaktifkan data privat di Vercel
+### Konfigurasi data Google di Vercel
 
-Vercel Blob tidak digunakan. Google Sheets tetap menjadi sumber operasional baca-saja; snapshot, mapping, review, dan audit disimpan pada tabel privat Supabase Database.
+Untuk pembacaan data utama, atur di environment **Production**:
 
-1. Terapkan SQL migration `supabase/migrations/202612050001_sidaksa_private_state.sql` pada Supabase project. Tabel mengaktifkan RLS, tidak memberi akses `anon`/`authenticated`, dan hanya memberi akses database kepada `service_role`.
-2. Pada Vercel **Production**, isi `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (server-only; jangan prefix `VITE_`), `GOOGLE_SPREADSHEET_ID`, dan `GOOGLE_SERVICE_ACCOUNT_JSON`. Service account hanya perlu Viewer pada spreadsheet. `GOOGLE_APPLICATION_CREDENTIALS` dengan path Windows tetap untuk lokal, bukan untuk Vercel.
-3. Untuk Preview gunakan Supabase project/database terpisah dengan `SIDAKSA_PREVIEW_SUPABASE_URL` dan `SIDAKSA_PREVIEW_SUPABASE_SECRET_KEY`; jangan beri Preview akses database/data Production.
-4. Redeploy, login sebagai admin, pilih **Pengaturan → Sinkronkan sekarang**, lalu periksa `/api/status`, Overview, Rekrutmen, Kandidat, dan Mitra. Jangan mengubah spreadsheet. Untuk domain kustom atur `SIDAKSA_WEB_ORIGIN` ke origin HTTPS yang digunakan.
-3. Deploy versi ini lalu login sebagai admin dan pilih **Pengaturan → Sinkronkan sekarang**. Periksa `GET /api/status` setelah login, serta halaman Overview, Rekrutmen, Kandidat, dan Mitra. `GET /api/overview` tanpa sesi harus mengembalikan JSON `401`. Catatan Keberangkatan memerlukan persetujuan tab referensi yang belum aktif; jangan mengaktifkannya otomatis.
-4. Sinkronisasi awal dan pengujian bisa dilakukan manual. Untuk mode otomatis, atur `SIDAKSA_CRON_ENABLED=true` dan rahasia `CRON_SECRET` acak (minimal 24 karakter) di Production. Konfigurasi bawaan scheduler Vercel berjalan harian (`00:00 UTC`), bukan setiap 15 menit. Periksa paket Vercel dan sepakati perubahan jadwal sebelum menaikkan frekuensi. Jangan mengandalkan `/tmp` untuk data operasional.
+1. `GOOGLE_SPREADSHEET_ID` berisi ID spreadsheet.
+2. `GOOGLE_SERVICE_ACCOUNT_JSON` berisi JSON service account lengkap sebagai secret server-side. Beri service account akses Viewer ke spreadsheet.
+3. Pertahankan `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY` untuk Supabase Auth.
+4. `GOOGLE_APPLICATION_CREDENTIALS` yang berisi path Windows hanya untuk lokal; Vercel tidak dapat membaca file dari komputer.
+5. Redeploy setelah perubahan environment, login sebagai admin, lalu pilih **Pengaturan → Sinkronkan sekarang**. Periksa status dan halaman Overview, Rekrutmen, Kandidat, serta Mitra.
+
+### Persistence Supabase opsional
+
+Database hanya diperlukan untuk mempertahankan mapping manual, tinjauan/catatan, audit, dan pengaturan yang disimpan. Untuk mengaktifkannya, terapkan `supabase/migrations/202612050001_sidaksa_private_state.sql` dan isi `SUPABASE_SECRET_KEY` server-side. Preview dapat memakai project/database terpisah melalui `SIDAKSA_PREVIEW_SUPABASE_URL` dan `SIDAKSA_PREVIEW_SUPABASE_SECRET_KEY`. Migration dan secret tersebut tidak dibutuhkan untuk login atau initial Google Sheets reads.
+
+Tab `Crew List Departure` dan `Funnel Rekap` hanya dipakai setelah admin menyetujuinya. Tab yang disetujui tetapi tidak tersedia tidak menggagalkan data utama; halaman yang membutuhkan tab itu menampilkan status tidak tersedia. Untuk jadwal otomatis opsional, atur `SIDAKSA_CRON_ENABLED=true` dan `CRON_SECRET` acak (minimal 24 karakter). Cron bawaan berjalan harian (`00:00 UTC`); tidak ada background process permanen atau ketergantungan pada filesystem `/tmp`.
 
 ## Sumber dan ketepatan data
 

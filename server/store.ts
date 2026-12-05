@@ -9,10 +9,11 @@ import { ApiError } from './auth.js';
 
 export interface StoredSettings { referenceTabs:string[]; syncIntervalMinutes:number; retentionDays:number }
 export interface Review {snapshotId:string;issueId:string;status:'open'|'reviewed'|'resolved';note:string;at:string;by:string}
-export interface StoredState { version:1; raw:RawWorkbook|null; snapshot:Snapshot|null; settings:StoredSettings; mappings:MappingDecision[]; reviews:Review[]; audit:AuditEvent[]; sync:SyncState }
+export interface StoredState { version:1; raw:RawWorkbook|null; snapshot:Snapshot|null; mappingSource?:{source:'google-sheets'|'fixture';spreadsheetId:string}|null; settings:StoredSettings; mappings:MappingDecision[]; reviews:Review[]; audit:AuditEvent[]; sync:SyncState }
 /** Existing decisions belong only to the persisted workbook, never to a new configuration. */
-export function assertMappingSource(state:Pick<StoredState,'raw'|'mappings'>, source:Pick<RawWorkbook,'source'|'spreadsheetId'>):void {
-  if (state.mappings.length && (!state.raw || state.raw.source!==source.source || state.raw.spreadsheetId!==source.spreadsheetId)) {
+export function assertMappingSource(state:Pick<StoredState,'raw'|'mappings'> & Partial<Pick<StoredState,'mappingSource'>>, source:Pick<RawWorkbook,'source'|'spreadsheetId'>):void {
+  const recorded = state.mappingSource || (state.raw ? { source: state.raw.source, spreadsheetId: state.raw.spreadsheetId } : null);
+  if (state.mappings.length && (!recorded || recorded.source!==source.source || recorded.spreadsheetId!==source.spreadsheetId)) {
     throw new ApiError(503,'MAPPING_SOURCE_MISMATCH','Sumber mapping tersimpan berbeda atau tidak dapat diverifikasi. Gunakan penyimpanan privat terpisah untuk sumber ini dan tinjau serta setujui mapping baru secara eksplisit. Mapping lama tetap dipertahankan.');
   }
 }
@@ -23,7 +24,8 @@ const mapping=z.object({id:z.string(),kind:z.enum(['agent','company']),alias:z.s
 const review=z.object({snapshotId:z.string(),issueId:z.string(),status:z.enum(['open','reviewed','resolved']),note:z.string().max(1000),at:z.iso.datetime({offset:true}),by:z.string()}).strict();
 const audit=z.object({id:z.string(),at:z.iso.datetime({offset:true}),actorId:z.string(),action:z.string(),result:z.enum(['ok','failed']),details:z.record(z.string(),z.union([z.string(),z.number().finite(),z.boolean(),z.null()]))}).strict();
 const sync=z.object({state:z.enum(['never','ok','failed','running']),lastAttemptAt:z.iso.datetime({offset:true}).nullable(),lastSuccessAt:z.iso.datetime({offset:true}).nullable(),nextRunAt:z.iso.datetime({offset:true}).nullable(),message:z.string().nullable()}).strict();
-const stateSchema=z.object({version:z.literal(1),raw:rawWorkbookSchema.nullable(),snapshot:z.unknown(),settings:safeSettings,mappings:z.array(mapping),reviews:z.array(review),audit:z.array(audit),sync}).strict();
+const mappingSource=z.object({source:z.enum(['google-sheets','fixture']),spreadsheetId:z.string().min(1).max(200)}).nullable();
+const stateSchema=z.object({version:z.literal(1),raw:rawWorkbookSchema.nullable(),snapshot:z.unknown(),mappingSource:mappingSource.optional(),settings:safeSettings,mappings:z.array(mapping),reviews:z.array(review),audit:z.array(audit),sync}).strict();
 export function validateStoredState(value:unknown):StoredState {
   try {
   const checked=stateSchema.safeParse(value);if(!checked.success)throw new Error('Data penyimpanan tidak valid');
@@ -38,7 +40,7 @@ export function validateStoredState(value:unknown):StoredState {
   return s;
   } catch {throw new ApiError(503,'STORE_INVALID','Penyimpanan privat tidak valid; pemulihan diperlukan');}
 }
-export function emptyStoredState(settings?:Partial<StoredSettings>):StoredState {return {version:1,raw:null,snapshot:null,settings:safeSettings.parse({referenceTabs:[],syncIntervalMinutes:15,retentionDays:30,...settings}),mappings:[],reviews:[],audit:[],sync:{state:'never',lastAttemptAt:null,lastSuccessAt:null,nextRunAt:null,message:null}};}
+export function emptyStoredState(settings?:Partial<StoredSettings>):StoredState {return {version:1,raw:null,snapshot:null,mappingSource:null,settings:safeSettings.parse({referenceTabs:[],syncIntervalMinutes:15,retentionDays:30,...settings}),mappings:[],reviews:[],audit:[],sync:{state:'never',lastAttemptAt:null,lastSuccessAt:null,nextRunAt:null,message:null}};}
 async function atomic(file:string,value:unknown,exclusive=false) {
   await mkdir(path.dirname(file),{recursive:true,mode:0o700});const temp=file+'.'+randomUUID()+'.tmp';
   try {const handle=await open(temp,'wx',0o600);try{await handle.writeFile(JSON.stringify(value));await handle.sync();}finally{await handle.close();}if(exclusive)await link(temp,file);else await rename(temp,file);}finally{await rm(temp,{force:true});}

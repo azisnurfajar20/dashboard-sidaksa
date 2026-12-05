@@ -48,7 +48,7 @@ globalThis.fetch = async (input: any, init: RequestInit = {}) => {
     if (nextMode === 'permission') return response({ ...admin, permissions: { ...admin.permissions, viewContact: false, manageData: false } });
     return response(admin);
   }
-  if (url.pathname === '/api/status') return response({ ...baseStatus, referenceTabs: [], snapshot: { ...baseStatus.snapshot, id: snapshot.id } });
+  if (url.pathname === '/api/status') return response({ ...baseStatus, persistenceAvailable: mode !== 'no-persistence', referenceTabs: [], snapshot: { ...baseStatus.snapshot, id: snapshot.id } });
   if (url.pathname === '/api/dictionaries') return response(dictionaries(snapshot));
   if (url.pathname === '/api/probe-privileged') return response({ synthetic: true });
   const query = parsed(url);

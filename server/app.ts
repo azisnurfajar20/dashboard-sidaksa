@@ -162,6 +162,11 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
   app.use('/api', express.json({ limit: '16kb', strict: true, inflate: false }));
   app.get('/api/me', noQuery, (_req, res) => { const user = res.locals.viewer as Viewer; res.json({ user, permissions: permissions(user.role) }); });
   if (options.prepareDataRequest) app.use('/api', options.prepareDataRequest);
+  const requirePersistence = (res: express.Response) => {
+    if (options.hostedData && res.locals.sidaksaPersistenceAvailable !== true) {
+      throw new ApiError(503, 'PERSISTENCE_UNAVAILABLE', 'Penyimpanan permanen belum tersedia. Data Google Sheets tetap dapat dibaca.');
+    }
+  };
   let cachedRevision: number | undefined;
   let cachedSnapshot: Snapshot | null = null;
   const currentSnapshot = (): Snapshot | null => {
@@ -196,7 +201,7 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
   app.get('/api/status', noQuery, (_req, res) => {
     const state = store.read(), s = currentSnapshot();
     const syncState = !s && state.snapshot ? { ...state.sync, lastSuccessAt: null, state: state.sync.state === 'ok' ? 'never' as const : state.sync.state, message: state.sync.message || 'Cache bukan snapshot Google Sheets untuk sumber aktif; sinkronisasi diperlukan.' } : state.sync;
-    res.json({ sourceMode: 'google-sheets', authConfigured: config.authConfigured, sheetsConfigured: config.sheetsConfigured, spreadsheetId: config.spreadsheetId, requiredTabs: REQUIRED_TABS, referenceTabs: state.settings.referenceTabs, sync: syncState, snapshot: s ? { id: s.id, source: s.source, createdAt: s.createdAt, counts: s.counts, issueCount: s.issues.length } : null });
+    res.json({ sourceMode: 'google-sheets', authConfigured: config.authConfigured, sheetsConfigured: config.sheetsConfigured, persistenceAvailable: options.hostedData ? res.locals.sidaksaPersistenceAvailable === true : true, ...(options.hostedData ? { persistenceConfigured: res.locals.sidaksaPersistenceConfigured === true } : {}), spreadsheetId: config.spreadsheetId, requiredTabs: REQUIRED_TABS, referenceTabs: state.settings.referenceTabs, sync: syncState, snapshot: s ? { id: s.id, source: s.source, createdAt: s.createdAt, counts: s.counts, issueCount: s.issues.length } : null });
   });
   app.get('/api/dictionaries', noQuery, (_req, res) => { res.json(dictionaries(snapshot())); });
   app.get('/api/overview', (req, res) => { const query = parseQuery(req.query, applicationFilters); res.json(overview(snapshot(query), query.filters)); });
@@ -234,6 +239,7 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
     res.json(project(list(s, rows, query), res.locals.viewer));
   });
   app.post('/api/issues/:id/review', adminOnly, noQuery, async (req, res) => {
+    requirePersistence(res);
     const value = body(reviewBody, req.body);
     snapshot();
     await store.update(s => {
@@ -246,9 +252,10 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
     });
     res.json({ row: snapshot().issues.find(i => i.id === req.params.id), snapshotId: value.snapshotId });
   });
-  const settings = () => ({ sourceMode: 'google-sheets' as const, spreadsheetId: config.spreadsheetId, requiredTabs: [...REQUIRED_TABS], ...store.read().settings, authConfigured: config.authConfigured, sheetsConfigured: config.sheetsConfigured, credentialConfigured: config.credentialConfigured, googleOAuthEnabled: config.googleOAuthEnabled, ...(options.hostedData ? { syncMode: options.hostedData } : {}) });
-  app.get('/api/settings', adminOnly, noQuery, (_req, res) => { res.json(settings()); });
+  const settings = (res: express.Response) => ({ sourceMode: 'google-sheets' as const, spreadsheetId: config.spreadsheetId, requiredTabs: [...REQUIRED_TABS], ...store.read().settings, authConfigured: config.authConfigured, sheetsConfigured: config.sheetsConfigured, credentialConfigured: config.credentialConfigured, googleOAuthEnabled: config.googleOAuthEnabled, persistenceAvailable: options.hostedData ? res.locals.sidaksaPersistenceAvailable === true : true, ...(options.hostedData ? { persistenceConfigured: res.locals.sidaksaPersistenceConfigured === true, syncMode: options.hostedData } : {}) });
+  app.get('/api/settings', adminOnly, noQuery, (_req, res) => { res.json(settings(res)); });
   app.put('/api/settings', adminOnly, noQuery, async (req, res) => {
+    requirePersistence(res);
     const value = body(settingsBody, req.body);
     await store.update(s => {
       if (s.sync.state === 'running') throw new ApiError(409, 'SYNC_RUNNING', 'Tunggu sampai sinkronisasi selesai.');
@@ -256,7 +263,7 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
       s.audit.push({ id: randomUUID(), at: (options.now?.() || new Date()).toISOString(), actorId: res.locals.viewer.id, action: 'settings.update', result: 'ok', details: { referenceTabs: value.referenceTabs.join(','), syncIntervalMinutes: value.syncIntervalMinutes, retentionDays: value.retentionDays } });
     });
     await sync.reschedule();
-    res.json(settings());
+    res.json(settings(res));
   });
   const syncLimiter = rateLimit({ windowMs: 60000, limit: 3, keyGenerator: (_req, res) => (res.locals.viewer as Viewer).id, standardHeaders: 'draft-8', legacyHeaders: false, handler: (_req, res) => { res.status(429).json({ error: { code: 'SYNC_RATE_LIMIT', message: 'Refresh terlalu sering. Coba lagi nanti.' } }); } });
   app.post('/api/sync', adminOnly, noQuery, async (req, _res, next) => { body(z.object({}).strict(), req.body ?? {}); next(); }, syncLimiter, async (_req, res) => {
@@ -264,12 +271,14 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
     res.json({ sync: state, snapshot: s ? { id: s.id, source: s.source, createdAt: s.createdAt, counts: s.counts, issueCount: s.issues.length } : null });
   });
   app.get('/api/mappings', adminOnly, noQuery, (_req, res) => {
+    requirePersistence(res);
     const state = store.read();
     assertMappingSource(state, options.allowFixtureForTests && state.snapshot ? state.snapshot : { source: 'google-sheets', spreadsheetId: config.spreadsheetId });
     if (state.snapshot) snapshot();
     res.json({ rows: state.mappings });
   });
   app.post('/api/mappings', adminOnly, noQuery, async (req, res) => {
+    requirePersistence(res);
     const value = body(mappingBody, req.body);
     snapshot();
     let decision!: MappingDecision, publishedId!: string;
@@ -286,13 +295,14 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
       if (!s.snapshot.applications.some(a => (value.kind === 'agent' ? a.agent : a.company) === value.alias)) throw new ApiError(400, 'UNKNOWN_MAPPING_ALIAS', 'Alias tidak ditemukan pada sumber snapshot ini.');
       decision = { id: randomUUID(), kind: value.kind, alias: value.alias, targetId: value.targetId, reason: value.reason, createdAt: (options.now?.() || new Date()).toISOString(), createdBy: res.locals.viewer.id };
       s.mappings.push(decision);
-      s.snapshot = normalizeWorkbook(s.raw, { referenceTabs: s.snapshot.referenceStats.approvedReferenceTabs, mappings: s.mappings });
+      s.snapshot = normalizeWorkbook(s.raw, { referenceTabs: s.snapshot.referenceStats.approvedReferenceTabs, mappings: s.mappings, ...(options.hostedData ? { stableSnapshotId: true } : {}) });
       publishedId = s.snapshot.id;
       s.audit.push({ id: randomUUID(), at: decision.createdAt, actorId: res.locals.viewer.id, action: 'mapping.publish', result: 'ok', details: { mappingId: decision.id, kind: value.kind, previousSnapshotId: value.snapshotId, snapshotId: publishedId } });
     });
     res.status(201).json({ row: decision, snapshotId: publishedId });
   });
   app.get('/api/audit', adminOnly, (req, res) => {
+    requirePersistence(res);
     const query = parseQuery(req.query, ['q'], ['at', 'action', 'result', 'actorId', 'id']), s = query.snapshotId === undefined ? currentSnapshot() : snapshot(query), q = query.filters.q?.toLocaleLowerCase('id');
     const rows = store.read().audit.filter(a => !q || [a.action, a.actorId, a.result].some(v => v.toLocaleLowerCase('id').includes(q)));
     if (!query.sort) { query.sort = 'at'; query.direction = 'desc'; }
@@ -323,7 +333,7 @@ export async function createApp(options: AppOptions): Promise<SidaksaApp> {
     if (kind === 'departures') data.departures = ordered(s.departures, query);
     const contacts = query.extras.contacts === 'true' && permissions(viewer.role).viewContact;
     const csv = csvExport(data, kind, query.filters, contacts, partnerKind, rows => ordered(rows, query));
-    await store.update(state => { state.audit.push({ id: randomUUID(), at: (options.now?.() || new Date()).toISOString(), actorId: viewer.id, action: 'export.csv', result: 'ok', details: { kind, snapshotId: s.id, contacts } }); });
+    if (!options.hostedData || res.locals.sidaksaPersistenceAvailable === true) await store.update(state => { state.audit.push({ id: randomUUID(), at: (options.now?.() || new Date()).toISOString(), actorId: viewer.id, action: 'export.csv', result: 'ok', details: { kind, snapshotId: s.id, contacts } }); });
     res.setHeader('Content-Disposition', `attachment; filename="sidaksa-${kind}.csv"`);
     res.type('text/csv; charset=utf-8').send(csv);
   });

@@ -27,11 +27,33 @@ describe('Google production request serialization (SDK boundary, no credentials/
       expect(url.searchParams.getAll('ranges')).toEqual(ranges);
       expect(url.searchParams.get('majorDimension')).toBe('ROWS');
       expect(call.method).toBe('GET');
-      expect(call.timeout).toBe(12000);
+      expect(call.timeout).toBe(6500);
     }
     const formats = calls.find(call => new URL(String(call.url)).searchParams.has('ranges') && !new URL(String(call.url)).pathname.endsWith('/values:batchGet'));
     expect(formats).toBeDefined();
     expect(new URL(String(formats!.url)).searchParams.getAll('ranges')).toEqual(ranges);
     expect(new URL(String(formats!.url)).searchParams.get('fields')).toContain('effectiveFormat(numberFormat(type,pattern))');
+  });
+
+  it.each([
+    [401, 'GOOGLE_AUTH_FAILED', 1],
+    [403, 'SOURCE_ACCESS_DENIED', 1],
+    [404, 'SOURCE_NOT_FOUND', 1],
+    [429, 'SOURCE_RATE_LIMIT', 2],
+    [500, 'SOURCE_UNAVAILABLE', 2],
+  ] as const)('classifies Google HTTP %i without exposing its response body', async (status, code, callsExpected) => {
+    const transport = vi.fn(async () => { throw Object.assign(new Error('PRIVATE_VENDOR_RESPONSE'), { response: { status } }); });
+    vi.spyOn(GoogleAuth.prototype, 'getClient').mockResolvedValue({ request: transport } as never);
+    const config = readConfig({ GOOGLE_SPREADSHEET_ID: 'SYNTHETIC_TRANSPORT_ONLY', GOOGLE_USE_ADC: 'true' });
+    await expect(createGoogleSource(config, { sleep: async () => {} })([])).rejects.toMatchObject({ status: 503, code, message: expect.not.stringContaining('PRIVATE_VENDOR_RESPONSE') });
+    expect(transport).toHaveBeenCalledTimes(callsExpected);
+  });
+
+  it('bounds the complete Sheets read and returns a timeout code', async () => {
+    const stalled = new Promise(() => {});
+    const request = vi.fn(() => stalled);
+    const config = readConfig({ GOOGLE_SPREADSHEET_ID: 'SYNTHETIC_TRANSPORT_ONLY', GOOGLE_USE_ADC: 'true' });
+    await expect(createGoogleSource(config, { request: request as never, requestBudgetMs: 20 })([])).rejects.toMatchObject({ status: 503, code: 'SOURCE_TIMEOUT' });
+    expect(request).toHaveBeenCalledOnce();
   });
 });

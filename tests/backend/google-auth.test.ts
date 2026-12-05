@@ -68,7 +68,7 @@ describe('explicit service-account auth without deprecated generic credential op
     const sdk = vi.spyOn(GoogleAuth.prototype, 'getClient').mockRejectedValue(new Error('UNEXPECTED_SDK_AUTH'));
     const { config } = await configured(input); const loader = createGoogleSource(config);
     let failure: unknown; try { await loader([]); } catch (error) { failure = error; }
-    expect(failure).toMatchObject({ status: 503, code: 'SOURCE_UNAVAILABLE' });
+    expect(failure).toMatchObject({ status: 503, code: 'GOOGLE_AUTH_FAILED' });
     expect(failure instanceof Error && failure.message.includes('SYNTHETIC_SECRET_SENTINEL')).toBe(false);
     expect(sdk).not.toHaveBeenCalled();
   });
@@ -94,7 +94,7 @@ describe('explicit service-account auth without deprecated generic credential op
     expect(request).toHaveBeenCalledTimes(4);
     expect(clients[0]?.scopes).toEqual([READ_ONLY_SCOPE]);
     expect(clients[0]?.universeDomain).toBe('googleapis.com');
-    await expect(createGoogleSource(config, { serviceAccountJson: '{synthetic-private-content' })([])).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE', message: expect.not.stringContaining('synthetic-private-content') });
+    await expect(createGoogleSource(config, { serviceAccountJson: '{synthetic-private-content' })([])).rejects.toMatchObject({ code: 'GOOGLE_AUTH_FAILED', message: expect.not.stringContaining('synthetic-private-content') });
     expect(request).toHaveBeenCalledTimes(4);
   });
 
@@ -109,7 +109,7 @@ describe('explicit service-account auth without deprecated generic credential op
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { file, config } = await configured(); await rm(file);
     const { request } = fakeSheets(); const loader = createGoogleSource(config);
-    await expect(loader([])).rejects.toMatchObject({ code: 'SOURCE_UNAVAILABLE' });
+    await expect(loader([])).rejects.toMatchObject({ code: 'GOOGLE_AUTH_FAILED' });
     expect(request).not.toHaveBeenCalled();
     await writeFile(file, JSON.stringify(credentials));
     await expect(loader([])).resolves.toMatchObject({ source: 'google-sheets' });

@@ -1,14 +1,21 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { createApp } from './app.js';
 import { ApiError, type Authenticator } from './auth.js';
 import { readConfig, type Config } from './config.js';
 import { createGoogleSource, type SourceLoader } from './google.js';
-import type { Store } from './store.js';
-import { createSyncService } from './sync.js';
+import {
+  assertMappingSource,
+  emptyStoredState,
+  rawWorkbookSchema,
+  type Store,
+  type StoredState,
+} from './store.js';
+import { normalizeWorkbook, REQUIRED_TABS, SchemaError } from './domain/normalize.js';
+import type { RawWorkbook, Snapshot, SyncState } from '../shared/contracts.js';
 
 import {
   createSupabaseStateAdapter,
@@ -155,6 +162,7 @@ export interface VercelDataOptions {
   scope?: 'test' | 'production' | 'preview';
   cronSecret?: string;
   vercelProxy?: boolean;
+  persistenceConfigured?: boolean;
 }
 
 export async function createVercelDataHandler(
@@ -185,15 +193,145 @@ export async function createVercelDataHandler(
   const current = () => {
     const store = active.getStore();
 
-    if (!store) throw new ApiError(503, 'STORE_UNAVAILABLE', 'Database privat SIDAKSA tidak tersedia.');
+    if (!store) throw new ApiError(503, 'DIRECT_DATA_UNAVAILABLE', 'Sumber Google Sheets belum dimuat untuk permintaan ini.');
 
     return store;
+  };
+
+  const workbookCache = new Map<string, { raw: RawWorkbook; loadedAt: number; lastFailureAt?: number }>();
+  const workbookInFlight = new Map<string, Promise<{ raw: RawWorkbook; stale: boolean }>>();
+  let persistenceFailureUntil = 0;
+  let requestRevision = 0;
+
+  const sourceFailure = (error: unknown): ApiError => {
+    if (error instanceof ApiError) return error;
+    if (error instanceof SchemaError) return new ApiError(503, 'SOURCE_SCHEMA', 'Struktur tab atau header Google Sheets tidak sesuai dengan SIDAKSA.');
+    return new ApiError(503, 'SOURCE_UNAVAILABLE', 'Google Sheets tidak dapat dibaca. Periksa akses spreadsheet dan kredensial server.');
+  };
+
+  const readWorkbook = async (referenceTabs: string[], force = false): Promise<{ raw: RawWorkbook; stale: boolean }> => {
+    const key = JSON.stringify([...referenceTabs].sort());
+    const cached = workbookCache.get(key);
+    if (!force && cached && now().getTime() - cached.loadedAt < 60_000) return { raw: structuredClone(cached.raw), stale: cached.lastFailureAt !== undefined && cached.lastFailureAt >= cached.loadedAt };
+    let task = workbookInFlight.get(key);
+    if (!task) {
+      task = (async () => {
+        try {
+          const raw = rawWorkbookSchema.parse(await loader(referenceTabs));
+          if (raw.source !== 'google-sheets' || raw.spreadsheetId !== config.spreadsheetId) throw new ApiError(503, 'SOURCE_MISMATCH', 'Respons sumber tidak cocok dengan spreadsheet SIDAKSA.');
+          const availableReferences = referenceTabs.filter(name => raw.sheets.some(sheet => sheet.name === name));
+          normalizeWorkbook(raw, { referenceTabs: availableReferences, mappings: [], stableSnapshotId: true });
+          workbookCache.set(key, { raw, loadedAt: now().getTime() });
+          return { raw, stale: false };
+        } catch (error) {
+          const previous = workbookCache.get(key);
+          if (previous) previous.lastFailureAt = now().getTime();
+          throw sourceFailure(error);
+        } finally {
+          workbookInFlight.delete(key);
+        }
+      })();
+      workbookInFlight.set(key, task);
+    }
+    try {
+      const result = await task;
+      return { raw: structuredClone(result.raw), stale: false };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'REFERENCE_TAB_UNAVAILABLE') throw error;
+      const previous = workbookCache.get(key);
+      if (!force && previous && now().getTime() - previous.loadedAt < 10 * 60_000) return { raw: structuredClone(previous.raw), stale: true };
+      throw error;
+    }
+  };
+
+  const readConfiguredWorkbook = async (referenceTabs: string[], force = false): Promise<{ raw: RawWorkbook; stale: boolean; unavailableReferences: string[] }> => {
+    try {
+      const result = await readWorkbook(referenceTabs, force);
+      const missing = referenceTabs.filter(name => !result.raw.sheets.some(sheet => sheet.name === name));
+      return { ...result, unavailableReferences: missing };
+    } catch (error) {
+      if (referenceTabs.length && error instanceof ApiError && error.code === 'REFERENCE_TAB_UNAVAILABLE') {
+        const requiredOnly = await readWorkbook([], force);
+        return { ...requiredOnly, unavailableReferences: [...referenceTabs] };
+      }
+      throw error;
+    }
+  };
+
+  const optionalPersistentStore = async (): Promise<Store | null> => {
+    if (Date.now() < persistenceFailureUntil) return null;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { persistenceFailureUntil = Date.now() + 10_000; resolve(null); }, 900);
+      open().then(value => { clearTimeout(timer); persistenceFailureUntil = 0; resolve(value); }).catch(() => {
+        clearTimeout(timer);
+        persistenceFailureUntil = Date.now() + 10_000;
+        resolve(null);
+      });
+    });
+  };
+
+  const createRequestStore = (initial: StoredState, persistent: Store | null): Store => {
+    let value = structuredClone(initial);
+    let revision = ++requestRevision;
+    let queue = Promise.resolve();
+    const update: Store['update'] = fn => {
+      const task = queue.then(async () => {
+        const next = structuredClone(value);
+        await fn(next);
+        next.mappingSource = next.mappings.length && next.raw
+          ? { source: next.raw.source, spreadsheetId: next.raw.spreadsheetId }
+          : next.mappings.length ? next.mappingSource ?? null : null;
+        if (persistent) {
+          try {
+            await persistent.update(saved => {
+              saved.settings = structuredClone(next.settings);
+              saved.mappings = structuredClone(next.mappings);
+              saved.reviews = structuredClone(next.reviews);
+              saved.audit = structuredClone(next.audit);
+              saved.sync = structuredClone(next.sync);
+              saved.mappingSource = structuredClone(next.mappingSource ?? null);
+              if (saved.raw && saved.snapshot) {
+                saved.snapshot = normalizeWorkbook(saved.raw, {
+                  referenceTabs: saved.snapshot.referenceStats.approvedReferenceTabs,
+                  mappings: saved.mappings,
+                });
+              }
+            });
+          } catch (error) {
+            if (error instanceof ApiError && ['STORE_CONFLICT', 'SYNC_RUNNING'].includes(error.code)) throw error;
+            throw new ApiError(503, 'PERSISTENCE_UNAVAILABLE', 'Penyimpanan perubahan SIDAKSA belum tersedia. Data Google Sheets tetap dapat dibaca.');
+          }
+        }
+        value = next;
+        revision = ++requestRevision;
+      });
+      queue = task.catch(() => {});
+      return task;
+    };
+    return {
+      directory: '',
+      read: () => structuredClone(value),
+      revision: () => revision,
+      update,
+      async publish(raw, snapshot, actor = 'scheduler') {
+        await update(state => {
+          state.raw = raw;
+          state.snapshot = snapshot;
+          state.sync = { ...state.sync, state: 'ok', lastSuccessAt: snapshot.createdAt, message: null };
+          state.audit.push({ id: randomUUID(), at: now().toISOString(), actorId: actor, action: 'snapshot.publish', result: 'ok', details: { snapshotId: snapshot.id, applications: snapshot.counts.applications, source: snapshot.source } });
+        });
+      },
+      async backup() { throw new ApiError(405, 'BACKUP_LOCAL_ONLY', 'Backup lokal tidak digunakan pada runtime Vercel.'); },
+      async restore() { throw new ApiError(405, 'RESTORE_LOCAL_ONLY', 'Pemulihan lokal tidak digunakan pada runtime Vercel.'); },
+    };
   };
 
   const store: Store = {
     directory: '',
 
     read: () => current().read(),
+
+    revision: () => current().revision?.() ?? 0,
 
     update: fn => current().update(fn),
 
@@ -205,14 +343,30 @@ export async function createVercelDataHandler(
     restore: p => current().restore(p),
   };
 
-  // Penguncian penulis harus dijamin oleh adapter
-  // Google Sheets melalui Apps Script.
-  const forRequest = () =>
-    createSyncService({
-      store: current(),
-      loader,
-      now,
-    });
+  const sync = {
+    async refresh(actor = 'scheduler'): Promise<SyncState> {
+      const before = current().read();
+      const references = before.settings.referenceTabs;
+      const loaded = await readConfiguredWorkbook(references, true);
+      assertMappingSource(before, loaded.raw);
+      const availableReferences = references.filter(name => loaded.raw.sheets.some(sheet => sheet.name === name));
+      const snapshot = normalizeWorkbook(loaded.raw, { referenceTabs: availableReferences, mappings: before.mappings, stableSnapshotId: true });
+      const at = now().toISOString();
+      await current().update(state => {
+        state.raw = loaded.raw;
+        state.snapshot = snapshot;
+        state.sync = loaded.unavailableReferences.length
+          ? { state: 'failed', lastAttemptAt: at, lastSuccessAt: snapshot.createdAt, nextRunAt: null, message: `Tab referensi ${loaded.unavailableReferences.join(', ')} tidak tersedia. Data utama tetap dibaca dari Google Sheets.` }
+          : { state: 'ok', lastAttemptAt: at, lastSuccessAt: snapshot.createdAt, nextRunAt: null, message: null };
+        state.audit.push({ id: randomUUID(), at, actorId: actor, action: 'sync.refresh', result: 'ok', details: { snapshotId: snapshot.id, source: 'google-sheets' } });
+      });
+      return current().read().sync;
+    },
+    async start() {},
+    async stop() {},
+    async idle() {},
+    async reschedule() {},
+  };
 
   const app = await createApp({
     config,
@@ -227,18 +381,50 @@ export async function createVercelDataHandler(
 
     vercelProxy,
 
-    prepareDataRequest: async (_req, _res, next) =>
-      active.run(await open(), next),
-
-    sync: {
-      refresh: actor =>
-        forRequest().refresh(actor),
-
-      start: async () => {},
-      stop: async () => {},
-      idle: async () => {},
-      reschedule: async () => {},
+    prepareDataRequest: async (req, res, next) => {
+      const persistent = await optionalPersistentStore();
+      const saved = persistent?.read();
+      const mountedPath = new URL(req.url || '/', 'https://sidaksa.invalid').pathname;
+      const pathname = mountedPath.startsWith('/api/') ? mountedPath : `/api${mountedPath}`;
+      const sourceFree = req.method === 'GET' && ['/api/settings', '/api/mappings', '/api/audit'].includes(pathname)
+        || req.method === 'PUT' && pathname === '/api/settings'
+        || req.method === 'POST' && pathname === '/api/sync';
+      if (sourceFree) {
+        const base = saved ?? emptyStoredState({ referenceTabs: config.referenceTabs, syncIntervalMinutes: config.syncIntervalMinutes, retentionDays: config.retentionDays });
+        const requestStore = createRequestStore(base, persistent);
+        res.locals.sidaksaPersistenceConfigured = options.persistenceConfigured === true;
+        res.locals.sidaksaPersistenceAvailable = Boolean(persistent);
+        active.run(requestStore, next);
+        return;
+      }
+      let persistenceAvailable = Boolean(persistent);
+      if (saved) {
+        try { assertMappingSource(saved, { source: 'google-sheets', spreadsheetId: config.spreadsheetId }); }
+        catch { persistenceAvailable = false; }
+      }
+      const references = persistenceAvailable && saved ? saved.settings.referenceTabs : config.referenceTabs;
+      const loaded = await readConfiguredWorkbook(references);
+      const base = persistenceAvailable && saved
+        ? saved
+        : emptyStoredState({ referenceTabs: config.referenceTabs, syncIntervalMinutes: config.syncIntervalMinutes, retentionDays: config.retentionDays });
+      const availableReferences = base.settings.referenceTabs.filter(name => loaded.raw.sheets.some(sheet => sheet.name === name));
+      const snapshot: Snapshot = normalizeWorkbook(loaded.raw, {
+        referenceTabs: availableReferences,
+        mappings: base.mappings,
+        stableSnapshotId: true,
+      });
+      const attemptedAt = loaded.stale || loaded.unavailableReferences.length ? now().toISOString() : loaded.raw.fetchedAt;
+      const directSync: SyncState = loaded.stale || loaded.unavailableReferences.length
+        ? { state: 'failed', lastAttemptAt: attemptedAt, lastSuccessAt: loaded.raw.fetchedAt, nextRunAt: null, message: loaded.unavailableReferences.length ? `Tab referensi ${loaded.unavailableReferences.join(', ')} tidak tersedia. Data utama tetap dibaca dari Google Sheets.` : 'Pembaruan Google Sheets gagal. Data terakhir yang berhasil dibaca tetap ditampilkan.' }
+        : { state: 'ok', lastAttemptAt: loaded.raw.fetchedAt, lastSuccessAt: loaded.raw.fetchedAt, nextRunAt: null, message: null };
+      const state = { ...structuredClone(base), raw: loaded.raw, snapshot, sync: directSync };
+      const requestStore = createRequestStore(state, persistenceAvailable ? persistent : null);
+      res.locals.sidaksaPersistenceConfigured = options.persistenceConfigured === true;
+      res.locals.sidaksaPersistenceAvailable = persistenceAvailable;
+      active.run(requestStore, next);
     },
+
+    sync,
   });
 
   const secretDigest = (value: string) =>
@@ -246,6 +432,7 @@ export async function createVercelDataHandler(
       .update(value)
       .digest();
 
+  let lastCronAt: number | null = null;
   const cronProof = cronSecret
     ? secretDigest(`Bearer ${cronSecret}`)
     : null;
@@ -285,31 +472,10 @@ export async function createVercelDataHandler(
       }
 
       try {
-        const state = await open();
-
-        const {
-          sync,
-          settings,
-          snapshot,
-        } = state.read();
-
-        const elapsed =
-          now().getTime() -
-          Date.parse(sync.lastSuccessAt || '');
-
-        if (
-          !snapshot ||
-          snapshot.spreadsheetId !==
-            config.spreadsheetId ||
-          !Number.isFinite(elapsed) ||
-          elapsed >=
-            settings.syncIntervalMinutes * 60_000
-        ) {
-          await createSyncService({
-            store: state,
-            loader,
-            now,
-          }).refresh('scheduler');
+        const elapsed = lastCronAt === null ? Infinity : now().getTime() - lastCronAt;
+        if (elapsed >= config.syncIntervalMinutes * 60_000) {
+          await readWorkbook(config.referenceTabs, true);
+          lastCronAt = now().getTime();
         }
 
         res.setHeader(
@@ -439,6 +605,8 @@ async function makeRuntimeHandler(
     config,
 
     stateStore: privateState,
+
+    persistenceConfigured: credentials !== null,
 
     loader: createGoogleSource(config, {
       serviceAccountJson,

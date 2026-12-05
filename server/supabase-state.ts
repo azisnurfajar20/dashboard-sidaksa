@@ -75,7 +75,14 @@ export function createSupabaseStateAdapter(
   credentials: SupabaseStateCredentials | null,
   injected?: SupabaseClient
 ): PrivateStateAdapter {
-  const client = injected || (credentials ? createClient(credentials.url, credentials.key, { auth: { persistSession: false, autoRefreshToken: false } }) : null);
+  const client = injected || (credentials ? createClient(credentials.url, credentials.key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, init = {}) => {
+      const timeout = AbortSignal.timeout(4000);
+      const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      return fetch(input, { ...init, signal });
+    } },
+  }) : null);
   const unavailableStore = () => unavailable();
 
   return {

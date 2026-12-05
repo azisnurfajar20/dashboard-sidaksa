@@ -12,6 +12,12 @@ describe('monitor render semantics', () => {
     const html = render(<SourceBanner status={status}/>);
     expect(html).toContain('Sinkronisasi gagal'); expect(html).toContain('test-snapshot'); expect(html).toContain('08.00'); expect(html).not.toContain('internal secret');
   });
+  it('shows the approved missing reference tab without echoing the stored message', () => {
+    const partial = { ...status, referenceTabs: ['Crew List Departure', 'Funnel Rekap'], sync: { ...status.sync, message: 'Tab referensi Crew List Departure tidak tersedia. internal secret' } };
+    const html = render(<SourceBanner status={partial}/>);
+    expect(html).toContain('Tab referensi Crew List Departure tidak tersedia.');
+    expect(html).not.toContain('internal secret');
+  });
   it('executes the real overview with valid zero, unavailable references, accessible data charts and scope', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const html = render(<OverviewView data={overview}/>);

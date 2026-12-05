@@ -60,6 +60,10 @@ export function safeApiMessage(
     return 'Database privat SIDAKSA sementara belum tersedia. Data sumber tidak diubah; coba lagi atau hubungi admin.';
   }
 
+  if (code === 'PERSISTENCE_UNAVAILABLE') {
+    return 'Penyimpanan permanen belum tersedia. Dashboard Google Sheets tetap dapat dibaca, tetapi perubahan yang perlu disimpan tidak bisa dilakukan.';
+  }
+
   if (code === 'STORE_INVALID') {
     return 'Data penyimpanan internal SIDAKSA tidak valid. Hubungi admin untuk melakukan pemulihan.';
   }
@@ -67,6 +71,34 @@ export function safeApiMessage(
   // Koneksi sumber Google Sheets.
   if (code === 'SHEETS_UNCONFIGURED') {
     return 'Koneksi Google Sheets belum dikonfigurasi. Admin perlu memeriksa Spreadsheet ID dan kredensial Google.';
+  }
+
+  if (code === 'GOOGLE_AUTH_FAILED') {
+    return 'Autentikasi akun layanan Google gagal. Admin perlu memeriksa JSON kredensial di konfigurasi server.';
+  }
+
+  if (code === 'SOURCE_ACCESS_DENIED') {
+    return 'Akun Google belum diberi akses baca ke spreadsheet SIDAKSA.';
+  }
+
+  if (code === 'SOURCE_NOT_FOUND') {
+    return 'Spreadsheet atau tab Google Sheets tidak ditemukan. Periksa ID spreadsheet dan nama tab.';
+  }
+
+  if (code === 'SOURCE_RATE_LIMIT') {
+    return 'Google Sheets sedang membatasi permintaan. Tunggu sebentar lalu coba lagi.';
+  }
+
+  if (code === 'SOURCE_TIMEOUT') {
+    return 'Pembacaan Google Sheets melewati batas waktu. Coba lagi beberapa saat lagi.';
+  }
+
+  if (code === 'SOURCE_SCHEMA') {
+    return 'Tab wajib atau header Google Sheets tidak sesuai dengan struktur SIDAKSA.';
+  }
+
+  if (code === 'SOURCE_INCOMPLETE' || code === 'SOURCE_CHANGED' || code === 'SOURCE_BOUNDS') {
+    return 'Pembacaan Google Sheets belum lengkap atau sumber berubah saat dibaca. Coba muat ulang.';
   }
 
   if (code === 'SOURCE_UNAVAILABLE') {

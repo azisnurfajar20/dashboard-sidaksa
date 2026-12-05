@@ -47,7 +47,7 @@ describe('verified frontend findings — synthetic real-provider browser regress
     const href = new URL((await link.getAttribute('href'))!, page.url());
     expect(href.pathname).toBe(route); expect(href.searchParams.get('q')).toBe(id);
     expect(href.searchParams.get('kind')).toBe(kind); expect(href.searchParams.get('snapshotId')).toBe('synthetic-A');
-    await link.click(); await page.getByTestId('data-row').first().waitFor();
+    await link.click(); await page.waitForURL(url => url.pathname === route); await page.getByTestId('data-row').first().waitFor();
     expect(await page.getByTestId('data-row').first().textContent()).toContain(name);
     if (kind) expect(await page.getByTestId('partner-' + kind).getAttribute('aria-pressed')).toBe('true');
     expect(await page.getByTestId('state-empty').count()).toBe(0);
@@ -56,6 +56,14 @@ describe('verified frontend findings — synthetic real-provider browser regress
     await go('/kualitas-data?snapshotId=synthetic-A', 'normal', entityType);
     await page.getByTestId('issue-review').click();
     expect(await page.getByRole('link', { name: 'Lihat entitas terdampak' }).count()).toBe(0);
+  });
+  it('FE-06 keeps data-quality findings readable and hides review writes when optional persistence is unavailable', async () => {
+    await go('/kualitas-data?snapshotId=synthetic-A', 'no-persistence');
+    expect(await page.getByTestId('issue-review').first().textContent()).toBe('Lihat temuan');
+    await page.getByTestId('issue-review').first().click();
+    await page.getByRole('status').getByText(/Database penyimpanan tinjauan belum tersedia/).waitFor();
+    expect(await page.getByTestId('review-save').count()).toBe(0);
+    expect((await apiRequests('/api/issues/')).filter((r: any) => r.method === 'POST')).toHaveLength(0);
   });
   it('MASTER labels partner list filters as master predicates, not application cohort filters', async () => {
     await go('/mitra?kind=companies&snapshotId=synthetic-A');
