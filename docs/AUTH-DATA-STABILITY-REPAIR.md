@@ -1,5 +1,7 @@
 # SIDAKSA — Auth, Data Connectivity & Stability Repair
 
+> **Superseded 5 Dec 2026:** hosted storage design in this historical report was changed from Vercel Blob to Supabase Database. Use `docs/FINAL-PRODUCTION-STABILIZATION.md` for current instructions and acceptance status.
+
 Tanggal verifikasi: 5 Desember 2026. Cakupan ini memperbaiki mismatch hosted state storage dan error penjelasan konflik yang ditemukan pada source saat ini. Verifikasi vendor live dan UAT belum dijalankan.
 
 ## Executive summary

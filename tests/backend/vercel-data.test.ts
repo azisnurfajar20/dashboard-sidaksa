@@ -12,7 +12,7 @@ const now = () => new Date('2026-11-25T00:00:00.000Z');
 
 async function hostedModules() {
   const hosted = new URL('../../server/vercel-data.ts', import.meta.url).href;
-  const storage = new URL('../../server/vercel-store.ts', import.meta.url).href;
+  const storage = new URL('../../server/supabase-state.ts', import.meta.url).href;
   return { hosted: await import(/* @vite-ignore */ hosted), storage: await import(/* @vite-ignore */ storage) };
 }
 function fixtureBlob() {
@@ -38,20 +38,30 @@ const auth = { authenticate: async (token: string) => {
 } };
 
 describe('SIDAKSA on Vercel without a separate server', () => {
-  it('uses linked OIDC storage and keeps production credentials out of preview', async () => {
+  it('reads server-only Supabase database credentials from runtime env', async () => {
     const { storage } = await hostedModules();
-    const env = { BLOB_STORE_ID: 'fixture-production', BLOB_READ_WRITE_TOKEN: 'legacy-fixture', VERCEL_OIDC_TOKEN: 'fixture-oidc' };
-    expect(storage.privateBlobCredentials(env, false)).toEqual({ storeId: 'fixture-production', oidcToken: 'fixture-oidc' });
-    expect(storage.privateBlobCredentials(env, true)).toBeNull();
-    expect(storage.privateBlobCredentials({ ...env, SIDAKSA_PREVIEW_BLOB_STORE_ID: 'fixture-preview', SIDAKSA_PREVIEW_VERCEL_OIDC_TOKEN: 'preview-oidc' }, true)).toEqual({ storeId: 'fixture-preview', oidcToken: 'preview-oidc' });
-    expect(storage.privateBlobCredentials({ BLOB_READ_WRITE_TOKEN: 'legacy-fixture' }, false)).toEqual({ token: 'legacy-fixture' });
-    const absent = storage.createPrivateBlob(null);
+    expect(storage.supabaseStateCredentials({ SUPABASE_URL: 'https://project.example.invalid', SUPABASE_SECRET_KEY: 'server-secret' }, false)).toEqual({ url: 'https://project.example.invalid', key: 'server-secret' });
+    expect(storage.supabaseStateCredentials({ SIDAKSA_PREVIEW_SUPABASE_URL: 'https://preview.example.invalid', SIDAKSA_PREVIEW_SUPABASE_SECRET_KEY: 'preview-server-secret' }, true)).toEqual({ url: 'https://preview.example.invalid', key: 'preview-server-secret' });
+    expect(storage.supabaseStateCredentials({ SUPABASE_URL: 'https://project.example.invalid' }, false)).toBeNull();
+    const absent = storage.createSupabaseStateAdapter(null);
     await expect(absent.read('fixture')).rejects.toMatchObject({ code: 'STORE_UNAVAILABLE' });
+  });
+  it('reads private state and commits it with the database compare-and-swap RPC', async () => {
+    const { storage } = await hostedModules();
+    const rpc = vi.fn(async () => ({ data: { updated: true, etag: 'next-etag' }, error: null }));
+    const maybeSingle = vi.fn(async () => ({ data: { value: '{"private":true}', etag: 'current-etag' }, error: null }));
+    const eq = vi.fn(() => ({ maybeSingle }));
+    const select = vi.fn(() => ({ eq }));
+    const client = { from: vi.fn(() => ({ select })), rpc };
+    const adapter = storage.createSupabaseStateAdapter(null, client);
+    await expect(adapter.read('sidaksa/v1/production/state.json')).resolves.toEqual({ value: '{"private":true}', etag: 'current-etag' });
+    await expect(adapter.write('sidaksa/v1/production/state.json', '{"next":true}', 'current-etag')).resolves.toBe('next-etag');
+    expect(rpc).toHaveBeenCalledWith('sidaksa_private_state_cas', { p_key: 'sidaksa/v1/production/state.json', p_value: '{"next":true}', p_expected_etag: 'current-etag' });
   });
   it('preserves settings and a Google snapshot across cold starts; keeps data behind Supabase roles', async () => {
     const { hosted } = await hostedModules(); const { blob } = fixtureBlob();
     const loader = vi.fn(async () => raw);
-    const create = () => hosted.createVercelDataHandler({ ...auth, config, blob, loader, now });
+    const create = () => hosted.createVercelDataHandler({ ...auth, config, stateStore: blob, loader, now });
     const api = http(await create());
     await api.get('/api/health').expect(200, {status:'ok'});
     await api.get('/api/overview').expect(401);
@@ -79,7 +89,7 @@ describe('SIDAKSA on Vercel without a separate server', () => {
   it('preserves the prior snapshot when an upstream read fails, including from another instance', async () => {
     const { hosted } = await hostedModules(); const { blob } = fixtureBlob();
     const loader = vi.fn<() => Promise<typeof raw>>().mockResolvedValueOnce(raw).mockRejectedValueOnce(new Error('fixture-private-text'));
-    const create = () => hosted.createVercelDataHandler({ ...auth, config, blob, loader, now });
+    const create = () => hosted.createVercelDataHandler({ ...auth, config, stateStore: blob, loader, now });
     const initial = await http(await create()).post('/api/sync').set(...signed('admin')).send({}).expect(200);
     const failed = await http(await create()).post('/api/sync').set(...signed('admin')).send({}).expect(503);
     expect(failed.text).not.toContain('fixture-private-text');
@@ -90,11 +100,11 @@ describe('SIDAKSA on Vercel without a separate server', () => {
 
   it('rejects competing writes rather than replacing a committed settings update', async () => {
     const { storage } = await hostedModules(); const { blob } = fixtureBlob();
-    const a = await storage.openVercelStore({ blob, config, now });
-    const b = await storage.openVercelStore({ blob, config, now });
+    const a = await storage.openSupabaseState({ stateAdapter: blob, config, now });
+    const b = await storage.openSupabaseState({ stateAdapter: blob, config, now });
     await a.update((s: {settings:{retentionDays:number}}) => { s.settings.retentionDays = 60; });
     await expect(b.update((s: {settings:{retentionDays:number}}) => { s.settings.retentionDays = 1; })).rejects.toMatchObject({ code: 'STORE_CONFLICT' });
-    const c = await storage.openVercelStore({ blob, config, now });
+    const c = await storage.openSupabaseState({ stateAdapter: blob, config, now });
     expect(c.read().settings.retentionDays).toBe(60);
   });
 
@@ -105,7 +115,7 @@ describe('SIDAKSA on Vercel without a separate server', () => {
     const entered = new Promise<void>(resolve => { started = resolve; });
     const hold = new Promise<void>(resolve => { release = resolve; });
     const loader = vi.fn(async () => { started(); await hold; return raw; });
-    const create = (source: () => Promise<typeof raw>) => hosted.createVercelDataHandler({ ...auth, config, blob, loader: source, now: () => new Date(time) });
+    const create = (source: () => Promise<typeof raw>) => hosted.createVercelDataHandler({ ...auth, config, stateStore: blob, loader: source, now: () => new Date(time) });
     const api = http(await create(loader));
     const first = api.post('/api/sync').set(...signed('admin')).send({}).then(response => response);
     const replacement = vi.fn(async () => ({ ...raw, fetchedAt: new Date(time).toISOString() }));
@@ -126,7 +136,7 @@ describe('SIDAKSA on Vercel without a separate server', () => {
   it('requires scheduler authorization and applies the minimum refresh interval', async () => {
     const { hosted } = await hostedModules(); const { blob } = fixtureBlob();
     const loader = vi.fn(async () => raw);
-    const api = http(await hosted.createVercelDataHandler({ ...auth, config, blob, loader, now, cronSecret: 'synthetic-cron-authorization' }));
+    const api = http(await hosted.createVercelDataHandler({ ...auth, config, stateStore: blob, loader, now, cronSecret: 'synthetic-cron-authorization' }));
     await api.get('/api/sidaksa-data?__sidaksa_route=3').expect(401);
     await api.get('/api/sidaksa-cron').set(...signed('admin')).expect(401);
     await api.post('/api/sidaksa-cron').set('Authorization', 'Bearer synthetic-cron-authorization').expect(404);

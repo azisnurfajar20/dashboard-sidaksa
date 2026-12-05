@@ -57,7 +57,7 @@ export function safeApiMessage(
   // Konfigurasi backend Vercel.
   // Penyimpanan internal Google Sheets.
   if (code === 'STORE_UNAVAILABLE') {
-    return 'Penyimpanan privat SIDAKSA sementara belum tersedia. Data sumber tidak diubah; coba lagi atau hubungi admin.';
+    return 'Database privat SIDAKSA sementara belum tersedia. Data sumber tidak diubah; coba lagi atau hubungi admin.';
   }
 
   if (code === 'STORE_INVALID') {

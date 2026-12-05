@@ -1,6 +1,6 @@
 
 import { randomUUID } from 'node:crypto';
-import { del, get, list, put } from '@vercel/blob';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { ApiError } from './auth.js';
 import type { Config } from './config.js';
 import { normalizeWorkbook } from './domain/normalize.js';
@@ -19,7 +19,7 @@ const unavailable = () =>
   new ApiError(
     503,
     'STORE_UNAVAILABLE',
-    'Penyimpanan privat SIDAKSA tidak tersedia.'
+    'Database privat SIDAKSA tidak tersedia.'
   );
 
 const conflict = () =>
@@ -36,7 +36,7 @@ const busy = () =>
     'Sinkronisasi sedang berjalan.'
   );
 
-export interface PrivateBlob {
+export interface PrivateStateAdapter {
   read(
     key: string
   ): Promise<{ value: string; etag: string } | null>;
@@ -53,97 +53,64 @@ export interface PrivateBlob {
   ): Promise<void>;
 }
 
-export interface PrivateBlobCredentials {
-  storeId?: string;
-  token?: string;
-  oidcToken?: string;
+export interface SupabaseStateCredentials {
+  url: string;
+  key: string;
 }
 
-// Production uses its own private store; Preview must be explicitly isolated.
-export function privateBlobCredentials(
+export function supabaseStateCredentials(
   env: NodeJS.ProcessEnv,
   preview: boolean
-): PrivateBlobCredentials | null {
-  const storeId = (preview ? env.SIDAKSA_PREVIEW_BLOB_STORE_ID : env.BLOB_STORE_ID)?.trim();
-  const token = (preview ? env.SIDAKSA_PREVIEW_BLOB_READ_WRITE_TOKEN : env.BLOB_READ_WRITE_TOKEN)?.trim();
-  const oidcToken = preview ? env.SIDAKSA_PREVIEW_VERCEL_OIDC_TOKEN?.trim() : env.VERCEL_OIDC_TOKEN?.trim();
-  if (storeId && (!preview || oidcToken)) return { storeId, ...(oidcToken ? { oidcToken } : {}) };
-  if (token && !preview) return { token };
-  return null;
+): SupabaseStateCredentials | null {
+  const url = (preview ? env.SIDAKSA_PREVIEW_SUPABASE_URL : env.SUPABASE_URL)?.trim();
+  const key = (preview
+    ? env.SIDAKSA_PREVIEW_SUPABASE_SECRET_KEY
+    : env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY)?.trim();
+  if (!url || !key) return null;
+  try { if (new URL(url).protocol !== 'https:') return null; } catch { return null; }
+  return { url, key };
 }
 
-export function createPrivateBlob(
-  credentials: PrivateBlobCredentials | null
-): PrivateBlob {
-  const options = credentials ?? undefined;
-  const pathname = (key: string) => `sidaksa-private/${key}`;
+export function createSupabaseStateAdapter(
+  credentials: SupabaseStateCredentials | null,
+  injected?: SupabaseClient
+): PrivateStateAdapter {
+  const client = injected || (credentials ? createClient(credentials.url, credentials.key, { auth: { persistSession: false, autoRefreshToken: false } }) : null);
+  const unavailableStore = () => unavailable();
 
   return {
     async read(key) {
-      if (!options) throw unavailable();
-      try {
-        const pointer = await get(pathname(key), { access: 'private', useCache: false, ...options });
-        if (!pointer) return null;
-        const versionUrl = (await new Response(pointer.stream).text()).trim();
-        if (!versionUrl.startsWith('https://') || !versionUrl.includes('.blob.vercel-storage.com/')) throw unavailable();
-        const blob = await get(versionUrl, { access: 'private', useCache: false, ...options });
-        if (!blob) throw unavailable();
-        if (blob.blob.size === null || blob.blob.size > maxBytes) throw unavailable();
-        const value = await new Response(blob.stream).text();
-        return { value, etag: blob.blob.etag };
-      } catch (error) {
-        if (error instanceof ApiError) throw error;
-        throw unavailable();
-      }
+      if (!client) throw unavailableStore();
+      const { data, error } = await client.from('sidaksa_private_state').select('value,etag').eq('object_key', key).maybeSingle();
+      if (error) throw unavailableStore();
+      if (!data) return null;
+      if (typeof data.value !== 'string' || Buffer.byteLength(data.value, 'utf8') > maxBytes) throw unavailableStore();
+      return { value: data.value, etag: data.etag };
     },
 
     async write(key, value, expected) {
-      if (!options || Buffer.byteLength(value, 'utf8') > maxBytes) throw unavailable();
-      try {
-        const keyPath = pathname(`${key}.versions/${randomUUID()}`);
-        const result = await put(keyPath, value, {
-          access: 'private',
-          contentType: 'application/json',
-          addRandomSuffix: false,
-          allowOverwrite: false,
-          ...options,
-        });
-        const pointer = await put(pathname(key), result.url, {
-          access: 'private', contentType: 'text/plain', addRandomSuffix: false,
-          allowOverwrite: false, ...options,
-          ...(expected ? { ifMatch: expected } : {}),
-        });
-        return pointer.etag;
-      } catch (error) {
-        if (['BlobPreconditionFailedError', 'BlobPathnameMismatchError'].includes((error as { name?: string })?.name || '')) return null;
-        throw unavailable();
-      }
+      if (!client || Buffer.byteLength(value, 'utf8') > maxBytes) throw unavailableStore();
+      const { data, error } = await client.rpc('sidaksa_private_state_cas', { p_key: key, p_value: value, p_expected_etag: expected });
+      if (error) throw unavailableStore();
+      if (!data?.updated) return null;
+      return data.etag;
     },
 
     async prune(prefix, cutoff) {
-      if (!options) throw unavailable();
-      try {
-        let cursor: string | undefined;
-        do {
-          const page = await list({ prefix: pathname(prefix), limit: 1000, cursor, ...options });
-          const expired = page.blobs.filter(blob => blob.uploadedAt.getTime() < cutoff).map(blob => blob.pathname);
-          if (expired.length) await del(expired, options);
-          cursor = page.hasMore ? page.cursor : undefined;
-        } while (cursor);
-      } catch {
-        throw unavailable();
-      }
+      if (!client) throw unavailableStore();
+      const { error } = await client.from('sidaksa_private_state').delete().like('object_key', `${prefix}%`).lt('updated_at', new Date(cutoff).toISOString());
+      if (error) throw unavailableStore();
     },
   };
 }
 
-export async function openVercelStore({
-  blob,
+export async function openSupabaseState({
+  stateAdapter,
   config,
   now = () => new Date(),
   scope = 'test',
 }: {
-  blob: PrivateBlob;
+  stateAdapter: PrivateStateAdapter;
   config: Config;
   now?: () => Date;
   scope?: 'test' | 'production' | 'preview';
@@ -151,7 +118,7 @@ export async function openVercelStore({
   const prefix = `sidaksa/v1/${scope}/`;
   const key = `${prefix}state.json`;
 
-  const saved = await blob.read(key);
+  const saved = await stateAdapter.read(key);
 
   let etag = saved?.etag ?? null;
   let ownsSync = false;
@@ -213,7 +180,7 @@ export async function openVercelStore({
 
     const checked = validateStoredState(next);
 
-    const fresh = await blob.write(
+    const fresh = await stateAdapter.write(
       key,
       JSON.stringify(checked),
       etag
@@ -266,7 +233,7 @@ export async function openVercelStore({
       const archive =
         `${history}${snapshot.id}-${randomUUID()}.json`;
 
-      const archived = await blob.write(
+      const archived = await stateAdapter.write(
         archive,
         JSON.stringify({
           version: 1,
@@ -318,7 +285,7 @@ export async function openVercelStore({
         );
       });
 
-      await blob.prune(history, cutoff).catch(() => {});
+      await stateAdapter.prune(history, cutoff).catch(() => {});
     },
 
     async backup() {

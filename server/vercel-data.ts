@@ -11,11 +11,11 @@ import type { Store } from './store.js';
 import { createSyncService } from './sync.js';
 
 import {
-  createPrivateBlob,
-  openVercelStore,
-  privateBlobCredentials,
-  type PrivateBlob,
-} from './vercel-store.js';
+  createSupabaseStateAdapter,
+  openSupabaseState,
+  supabaseStateCredentials,
+  type PrivateStateAdapter,
+} from './supabase-state.js';
 
 import {
   dataRoutes,
@@ -147,7 +147,7 @@ export function resolveDataRequest(url: string) {
 export interface VercelDataOptions {
   config: Config;
 
-  blob: PrivateBlob;
+  stateStore: PrivateStateAdapter;
 
   loader: SourceLoader;
   authenticate?: Authenticator;
@@ -162,7 +162,7 @@ export async function createVercelDataHandler(
 ): Promise<Handler> {
   const {
     config,
-    blob: sheetsStore,
+    stateStore,
     scope,
     loader,
     authenticate,
@@ -173,8 +173,8 @@ export async function createVercelDataHandler(
   const now = options.now ?? (() => new Date());
 
   const open = () =>
-    openVercelStore({
-      blob: sheetsStore,
+    openSupabaseState({
+      stateAdapter: stateStore,
       config,
       now,
       scope,
@@ -185,7 +185,7 @@ export async function createVercelDataHandler(
   const current = () => {
     const store = active.getStore();
 
-    if (!store) throw new ApiError(503, 'STORE_UNAVAILABLE', 'Penyimpanan privat SIDAKSA tidak tersedia.');
+    if (!store) throw new ApiError(503, 'STORE_UNAVAILABLE', 'Database privat SIDAKSA tidak tersedia.');
 
     return store;
   };
@@ -424,11 +424,9 @@ async function makeRuntimeHandler(
 
   // The private state store is distinct from the read-only Google Sheets source.
   const credentials =
-    privateBlobCredentials(env, preview);
+    supabaseStateCredentials(env, preview);
 
-  // Auth and source reads remain available even if the private state store
-  // is not configured; stateful data routes return STORE_UNAVAILABLE.
-  const sheetsStore = createPrivateBlob(credentials);
+  const privateState = createSupabaseStateAdapter(credentials);
 
   const cronSecret =
     !preview &&
@@ -440,7 +438,7 @@ async function makeRuntimeHandler(
   return createVercelDataHandler({
     config,
 
-    blob: sheetsStore,
+    stateStore: privateState,
 
     loader: createGoogleSource(config, {
       serviceAccountJson,
