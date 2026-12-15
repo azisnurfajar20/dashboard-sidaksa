@@ -1,5 +1,6 @@
 import type { Application, Candidate, DataMeta, Departure, FilterOptions, Metric, OverviewResponse, Partner, QueryFilters, Snapshot, ChartItem } from '../../shared/contracts.js';
 import { dateInRange } from './dates.js';
+import { overviewDistributions } from './overview-charts.js';
 
 const eq=(value:unknown,filter?:string)=>filter===undefined || (filter==='__empty__'?value==null||typeof value==='string'&&!value.trim():String(value??'')===filter);
 const search=(q:string|undefined,values:unknown[])=>!q||values.some(v=>String(v??'').toLocaleLowerCase('id').includes(q.toLocaleLowerCase('id')));
@@ -54,7 +55,7 @@ export function overview(s:Snapshot,f:QueryFilters={}):OverviewResponse {
     {key:'crew',label:'Catatan crew',value:s.counts.crewRows,unit:'catatan',scope:'reference',definition:'Seluruh entri roster bernama; bukan orang unik atau keberangkatan terkonfirmasi.'},
   ];
   const ids=new Set(a.map(r=>r.id)); const relevant=s.issues.filter(i=>i.entityType!=='application'||ids.has(i.entityId));
-  return {meta:meta(s,f,selected.excludedDatePrecision),metrics,charts:{monthlyApplications:grouped(a,r=>r.appliedAt.iso?.slice(0,7)||'Tidak diketahui').sort((x,y)=>x.label.localeCompare(y.label)),statuses:grouped(a,r=>r.status),results:grouped(a,r=>r.finalResult),workBases:grouped(a,r=>r.workBase),topAgents:grouped(a,r=>r.agentId?r.agent:'Tidak terpetakan').sort((x,y)=>y.value-x.value).slice(0,10)},quality:{issueCount:relevant.length,criticalCount:relevant.filter(i=>i.severity==='critical').length,affectedApplications:a.filter(r=>r.issueCodes.length>0).length}};
+  return {meta:meta(s,f,selected.excludedDatePrecision),metrics,distributions:overviewDistributions(s.companies,a,s.agents),charts:{monthlyApplications:grouped(a,r=>r.appliedAt.iso?.slice(0,7)||'Tidak diketahui').sort((x,y)=>x.label.localeCompare(y.label)),statuses:grouped(a,r=>r.status),results:grouped(a,r=>r.finalResult),workBases:grouped(a,r=>r.workBase),topAgents:grouped(a,r=>r.agentId?r.agent:'Tidak terpetakan').sort((x,y)=>y.value-x.value).slice(0,10)},quality:{issueCount:relevant.length,criticalCount:relevant.filter(i=>i.severity==='critical').length,affectedApplications:a.filter(r=>r.issueCodes.length>0).length}};
 }
 const unique=(values:(string|number|null)[])=>[...new Set(values.filter(v=>v!==null&&v!=='').map(String))].sort((a,b)=>a.localeCompare(b,'id'));
 export function dictionaries(s:Snapshot):FilterOptions { return {agents:unique(s.applications.map(a=>a.agent)),companies:unique(s.applications.map(a=>a.company)),countries:unique(s.applications.map(a=>a.country)),workBases:unique(s.applications.map(a=>a.workBase)),positions:unique(s.applications.map(a=>a.position)),graduationYears:unique(s.candidates.map(c=>c.graduationYear)),candidateCategories:unique(s.candidates.map(c=>c.category)),statuses:unique(s.applications.map(a=>a.status)),finalResults:unique(s.applications.map(a=>a.finalResult)),stages:unique(s.applications.map(a=>a.stage)),issueCodes:unique(s.issues.map(i=>i.code))}; }

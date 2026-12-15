@@ -113,6 +113,45 @@ test('recruiter follows KPIs, precision-safe filters, details, related applicati
   expect(await page.locator('body').innerText()).not.toContain('081-PRIVATE');
 });
 
+test('Overview displays eight source charts, reconciles its filters and fits desktop and mobile', async ({ page }) => {
+  await signIn(page, 'recruiter');
+  const chart = (name: string) => page.getByTestId('overview-chart-' + name);
+  const bounds = async (name: string) => {
+    const box = await chart(name).boundingBox();
+    if (!box) throw new Error('Missing chart ' + name);
+    return box;
+  };
+  await expect(page.locator('.overview-distribution')).toHaveCount(8);
+  await expect(chart('company-countries')).toContainText('1 baris perusahaan');
+  await expect(chart('company-types')).toContainText('Hotel');
+  await expect(chart('final-selection')).toContainText('1 hasil tercatat');
+  await expect(chart('final-selection')).toContainText('2 belum diisi');
+  await expect(chart('final-selection').getByRole('link', { name: 'Lolos 1 100%' })).toHaveAttribute('href', /finalResult=Lolos/);
+  await expect(chart('applications-by-agent')).toContainText('Agen belum terpetakan');
+  expect((await bounds('company-countries')).y).toBe((await bounds('company-types')).y);
+  expect((await bounds('recruitment-stage')).y).toBe((await bounds('final-selection')).y);
+  expect((await bounds('recruitment-stage')).width).toBeGreaterThan((await bounds('agent-interview')).width);
+  await page.screenshot({ path: path.join(evidence, 'overview-charts-desktop.png'), fullPage: true });
+
+  await page.getByTestId('filter-from').fill('2025-01-10');
+  await page.getByTestId('filter-to').fill('2025-01-20');
+  await page.getByTestId('filter-apply').click();
+  await expect(chart('recruitment-stage').locator('footer')).toContainText('1 lamaran');
+  await expect(chart('final-selection')).toContainText('Belum ada hasil tercatat.');
+  await expect(chart('final-selection')).toContainText('1 belum diisi');
+  await expect(chart('company-countries')).toContainText('1 baris perusahaan');
+  await page.getByTestId('filter-reset').click();
+  await expect(chart('recruitment-stage').locator('footer')).toContainText('3 lamaran');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect((await bounds('company-types')).y).toBeGreaterThan((await bounds('company-countries')).y);
+  expect((await bounds('final-selection')).y).toBeGreaterThan((await bounds('user-interview')).y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await chart('company-countries').locator('summary').click();
+  await expect(chart('company-countries').getByRole('table')).toBeVisible();
+  await chart('company-countries').locator('summary').click();
+  await page.screenshot({ path: path.join(evidence, 'overview-charts-mobile.png'), fullPage: true });
+});
 test('mobile navigation traps focus and tables remain inside the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, 'recruiter');

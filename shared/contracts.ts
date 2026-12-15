@@ -27,7 +27,32 @@ export interface DataMeta { snapshotId: string; source: SourceMode; createdAt: s
 export interface ListResponse<T> { rows: T[]; pagination: Pagination; meta: DataMeta }
 export interface Metric { key: string; label: string; value: number | null; unit: string; scope: 'all-time' | 'apply-cohort' | 'reference'; definition: string; filter?: QueryFilters }
 export interface ChartItem { label: string; value: number }
-export interface OverviewResponse { meta: DataMeta; metrics: Metric[]; charts: { monthlyApplications: ChartItem[]; statuses: ChartItem[]; results: ChartItem[]; workBases: ChartItem[]; topAgents: ChartItem[] }; quality: { issueCount: number; criticalCount: number; affectedApplications: number } }
+export interface OverviewSlice extends ChartItem {
+  id: string;
+  filter?: Pick<QueryFilters, 'agent' | 'workBase' | 'finalResult'>;
+}
+export interface OverviewOutcome {
+  slices: OverviewSlice[];
+  total: number;
+  missing: number;
+  missingFilter?: OverviewSlice['filter'];
+}
+export interface CompanyCountryChart {
+  statuses: string[];
+  rows: { country: string; values: number[]; total: number }[];
+  total: number;
+}
+export interface OverviewDistributions {
+  companyCountries: CompanyCountryChart;
+  companyIndustries: OverviewSlice[];
+  recruitmentStages: OverviewSlice[];
+  agentInterview: OverviewOutcome;
+  userInterview: OverviewOutcome;
+  finalSelection: OverviewOutcome;
+  workBases: OverviewSlice[];
+  agents: OverviewSlice[];
+}
+export interface OverviewResponse { meta: DataMeta; metrics: Metric[]; distributions: OverviewDistributions; charts: { monthlyApplications: ChartItem[]; statuses: ChartItem[]; results: ChartItem[]; workBases: ChartItem[]; topAgents: ChartItem[] }; quality: { issueCount: number; criticalCount: number; affectedApplications: number } }
 export interface FilterOptions { agents: string[]; companies: string[]; countries: string[]; workBases: string[]; positions: string[]; graduationYears: string[]; candidateCategories: string[]; statuses: string[]; finalResults: string[]; stages: string[]; issueCodes: string[] }
 export interface SyncState { state: 'never' | 'ok' | 'failed' | 'running'; lastAttemptAt: string | null; lastSuccessAt: string | null; nextRunAt: string | null; message: string | null }
 export interface AppStatus { sourceMode: 'google-sheets'; authConfigured: boolean; sheetsConfigured: boolean; persistenceAvailable?: boolean; persistenceConfigured?: boolean; spreadsheetId: string; requiredTabs: string[]; referenceTabs: string[]; sync: SyncState; snapshot: { id: string; source: SourceMode; createdAt: string; counts: SnapshotCounts; issueCount: number } | null }

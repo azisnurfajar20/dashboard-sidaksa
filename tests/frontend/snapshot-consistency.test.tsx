@@ -7,7 +7,7 @@ import { FilterForm } from '../../web/components/Filters';
 import { ApiClient } from '../../web/lib/api';
 import { exportCsv } from '../../web/lib/export';
 import { buildQuery, readQuery } from '../../web/lib/query';
-import { candidateDetail, meta } from './fixture';
+import { candidateDetail, emptyOverviewDistributions, meta } from './fixture';
 
 describe('AC-12 displayed snapshot UI binding', () => {
   it('carries DataMeta identity on all KPI scopes, raw month/category/quality and related application links without counting it as a filter', () => {
@@ -16,13 +16,21 @@ describe('AC-12 displayed snapshot UI binding', () => {
       { key: 'candidates', label: 'Master', value: 1, unit: 'baris', scope: 'all-time' as const, definition: '' },
       { key: 'applications', label: 'Lamaran', value: 1, unit: 'lamaran', scope: 'apply-cohort' as const, definition: '' },
       { key: 'crew', label: 'Roster', value: 1, unit: 'baris', scope: 'reference' as const, definition: '' },
-    ], charts: { monthlyApplications: [{ label: '2025-01', value: 1 }], statuses: [{ label: 'Closed', value: 1 }], results: [{ label: 'Lolos', value: 1 }], workBases: [{ label: 'Darat', value: 1 }], topAgents: [{ label: 'Test Agent', value: 1 }] }, quality: { issueCount: 1, criticalCount: 1, affectedApplications: 1 } };
+    ], distributions: {
+      ...emptyOverviewDistributions,
+      finalSelection: { total: 1, missing: 0, slices: [{ id: 'Lolos', label: 'Lolos', value: 1, filter: { finalResult: 'Lolos' } }] },
+      workBases: [{ id: 'Darat', label: 'Darat', value: 1, filter: { workBase: 'Darat' } }],
+      agents: [{ id: 'agent:test', label: 'Test Agent', value: 1, filter: { agent: 'Test Agent' } }],
+    }, charts: { monthlyApplications: [{ label: '2025-01', value: 1 }], statuses: [{ label: 'Closed', value: 1 }], results: [{ label: 'Lolos', value: 1 }], workBases: [{ label: 'Darat', value: 1 }], topAgents: [{ label: 'Test Agent', value: 1 }] }, quality: { issueCount: 1, criticalCount: 1, affectedApplications: 1 } };
     const html = renderToStaticMarkup(<MemoryRouter><OverviewView data={data}/></MemoryRouter>);
     const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map(match => new URL(match[1]!.replaceAll('&amp;', '&'), 'http://test.invalid'));
     expect(hrefs.length).toBe(9);
     for (const href of hrefs) expect(href.searchParams.get('snapshotId'), href.href).toBe(meta.snapshotId);
     expect(hrefs.find(href => href.pathname === '/kandidat')!.searchParams.has('from')).toBe(false);
     expect(hrefs.find(href => href.pathname === '/rekrutmen')!.searchParams.get('from')).toBe(filters.from);
+    for (const key of ['finalResult', 'workBase', 'agent']) {
+      expect(hrefs.find(href => href.searchParams.has(key))?.searchParams.get('from')).toBe(filters.from);
+    }
     const related = renderToStaticMarkup(<MemoryRouter><CandidateEvidence data={candidateDetail}/></MemoryRouter>);
     expect(related).toContain('href="/rekrutmen?');
     for (const match of related.matchAll(/href="(\/rekrutmen[^\"]+)"/g)) expect(match[1]).toContain('snapshotId=' + meta.snapshotId);

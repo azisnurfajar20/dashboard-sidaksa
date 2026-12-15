@@ -1,3 +1,4 @@
+import { overviewDistributions } from '../../server/domain/overview-charts';
 import type { AppStatus, Application, Candidate, CandidateDetail, DataIssue, DataMeta, Departure, FilterOptions, ListResponse, Partner, AppSettings } from '../../shared/contracts';
 export const meta: DataMeta = { snapshotId: 'isolated-snapshot', source: 'fixture', createdAt: '2026-11-09T01:00:00Z', filters: {}, excludedDatePrecision: 1 };
 const source = { sheet: 'Proses Rekrutment', row: 597, cell: 'B597' };
@@ -13,3 +14,5 @@ export const options: FilterOptions = { agents: ['Agen uji'], companies: ['Compa
 export const settings: AppSettings = { sourceMode: 'google-sheets', spreadsheetId: 'test_sheet', requiredTabs: status.requiredTabs, referenceTabs: ['Crew List Departure'], syncIntervalMinutes: 15, retentionDays: 30, authConfigured: true, sheetsConfigured: true, credentialConfigured: true, googleOAuthEnabled: false };
 export const candidateDetail: CandidateDetail = { row: candidate, applications: [application, { ...application, id: 'application:test:598', position: 'Posisi lamaran kedua', source: { ...source, row: 598, cell: 'B598' } }], issues: [issue], meta };
 export function list<T>(rows: T[], page = 1, total = rows.length): ListResponse<T> { return { rows, pagination: { page, total, limit: 25, totalPages: Math.max(1, Math.ceil(total / 25)) }, meta }; }
+
+export const emptyOverviewDistributions = overviewDistributions([], [], []);
