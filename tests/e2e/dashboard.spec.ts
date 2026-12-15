@@ -284,14 +284,14 @@ test('AC-12 publication between display and export/drilldown/details requires ex
     await expect(page.getByTestId('metric-applications').locator('.metric-value')).toContainText('1');
     expect(downloads).toBe(0); expect(exports).toBe(1);
     await page.screenshot({ path: path.join(evidence, 'snapshot-consistency-stale-export.png'), fullPage: true });
-    const boundLinks = await page.locator('.metric-grid a, .charts-grid a, .overview-quality a').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
+    const boundLinks = await page.locator('.metric-grid a, .overview-distributions a, .overview-quality a').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href));
     for (const href of boundLinks) expect(new URL(href).searchParams.get('snapshotId')).toBe(initial);
     const masterHref = await page.getByTestId('metric-candidates').getAttribute('href');
     expect(new URL(masterHref!, FIXTURE_URL).searchParams.get('snapshotId')).toBe(initial);
     expect(new URL(masterHref!, FIXTURE_URL).searchParams.has('from')).toBe(false);
-    const monthlyHref = await page.locator('.chart-monthly a').first().getAttribute('href');
-    expect(new URL(monthlyHref!, FIXTURE_URL).searchParams.get('snapshotId')).toBe(initial);
-    expect(new URL(monthlyHref!, FIXTURE_URL).searchParams.get('from')).toBe('2025-01-10');
+    const workBaseHref = await page.getByTestId('overview-chart-work-bases').getByRole('link', { name: /Darat/ }).getAttribute('href');
+    expect(new URL(workBaseHref!, FIXTURE_URL).searchParams.get('snapshotId')).toBe(initial);
+    expect(new URL(workBaseHref!, FIXTURE_URL).searchParams.get('from')).toBe('2025-01-10');
     const detailPending = applications.waitForResponse(response => /\/api\/applications\//.test(new URL(response.url()).pathname));
     await applications.getByTestId('application-detail').click();
     const detail = await detailPending; expect(detail.status()).toBe(409);
@@ -326,7 +326,7 @@ test('AC-12 publication between display and export/drilldown/details requires ex
     await expect(page.getByTestId('state-error')).toContainText('Snapshot telah berubah');
     await page.getByRole('button', { name: 'Muat data terbaru', exact: true }).click();
     await expect(page.getByTestId('data-row')).toHaveCount(2);
-    await page.goto(FIXTURE_URL + monthlyHref);
+    await page.goto(FIXTURE_URL + workBaseHref);
     await expect(page.getByTestId('state-error')).toContainText('Snapshot telah berubah');
     await page.getByRole('button', { name: 'Muat data terbaru', exact: true }).click();
     await expect(page.getByTestId('data-row')).toHaveCount(2);

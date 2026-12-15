@@ -23,7 +23,7 @@ describe('monitor render semantics', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const html = render(<OverviewView data={overview}/>);
     expect(html).toContain('Seluruh master'); expect(html).toContain('data-testid="metric-candidates"'); expect(html).toContain('>0<');
-    expect(html).toContain('Belum tersedia'); expect(html).toContain('2 baris'); expect(html).toContain('Belum diisi'); expect(html).toContain('aria-label="Lamaran per bulan apply"');
+    expect(html).toContain('Belum tersedia'); expect(html).toContain('2 baris'); expect(html).toContain('data-testid="overview-chart-recruitment-stage"'); expect(html).not.toContain('Lamaran per bulan apply'); expect(html).not.toContain('Status proses');
     expect(errors).not.toHaveBeenCalled();
   });
   it('drills into the exact cohort filter and keeps empty status explicit', () => {

@@ -198,7 +198,6 @@ a.overview-chart-legend-row .overview-chart-label { text-decoration: underline; 
 .overview-country-table { width: 100%; border-collapse: collapse; }
 .overview-country-table :is(th, td) { padding: .32rem .45rem; border-bottom: 1px solid var(--line); text-align: right; }
 .overview-country-table th:first-child { text-align: left; }
-.overview-extra-charts { margin-top: 1.55rem; }
 @media (min-width: 1200px) {
   .overview-recruitment-grid { grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr)); }
   .overview-chart-section > .charts-grid .overview-pie-body { grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); align-items: center; min-height: 14.5rem; }
@@ -209,16 +208,6 @@ a.overview-chart-legend-row .overview-chart-label { text-decoration: underline; 
 .panel-heading { padding: 1rem 1.1rem .85rem; display: flex; justify-content: space-between; align-items: flex-start; gap: .8rem; }
 .panel-heading h2 { font-size: .84rem; margin: 0 0 .3rem; }
 .panel-heading p { font-size: .69rem; margin: 0; color: var(--muted); }
-.unit-label { font-size: .58rem; color: #7b8b99; letter-spacing: .08em; flex-shrink: 0; }
-.bar-chart { list-style: none; margin: .15rem 0 1rem; padding: 0 .7rem; }
-.bar-chart a, .bar-static { display: grid; grid-template-columns: minmax(90px, 1fr) 1.7fr 35px; align-items: center; gap: .6rem; padding: .5rem .4rem; min-height: 44px; text-decoration: none; color: var(--ink); border-radius: .25rem; }
-.bar-chart a:hover { background: #f2f6fa; }
-.bar-label { font-size: .72rem; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-.bar-track { background: #edf2f7; height: 7px; border-radius: 2px; overflow: hidden; }
-.bar-fill { height: 100%; display: block; background: var(--brand-blue); border-radius: 2px; }
-.bar-orange { background: var(--brand-orange); }
-.bar-value { text-align: right; font-size: .75rem; font-weight: 650; }
-.bar-static small { grid-column: 1 / -1; font-size: .62rem; color: var(--muted); margin-top: -.3rem; }
 .chart-empty { padding: 2rem 1rem; color: var(--muted); font-size: .8rem; text-align: center; }
 .meta-line { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap; font-size: .65rem; color: var(--muted); padding: .9rem 0 1.2rem; }
 .meta-line code { font-size: .65rem; }

@@ -10,7 +10,7 @@ import { buildQuery, readQuery } from '../../web/lib/query';
 import { candidateDetail, emptyOverviewDistributions, meta } from './fixture';
 
 describe('AC-12 displayed snapshot UI binding', () => {
-  it('carries DataMeta identity on all KPI scopes, raw month/category/quality and related application links without counting it as a filter', () => {
+  it('carries DataMeta identity on all KPI scopes, chart and quality and related application links without counting it as a filter', () => {
     const filters = { from: '2025-01-10', to: '2025-01-20', status: 'Closed' };
     const data = { meta: { ...meta, filters }, metrics: [
       { key: 'candidates', label: 'Master', value: 1, unit: 'baris', scope: 'all-time' as const, definition: '' },
@@ -24,7 +24,7 @@ describe('AC-12 displayed snapshot UI binding', () => {
     }, charts: { monthlyApplications: [{ label: '2025-01', value: 1 }], statuses: [{ label: 'Closed', value: 1 }], results: [{ label: 'Lolos', value: 1 }], workBases: [{ label: 'Darat', value: 1 }], topAgents: [{ label: 'Test Agent', value: 1 }] }, quality: { issueCount: 1, criticalCount: 1, affectedApplications: 1 } };
     const html = renderToStaticMarkup(<MemoryRouter><OverviewView data={data}/></MemoryRouter>);
     const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map(match => new URL(match[1]!.replaceAll('&amp;', '&'), 'http://test.invalid'));
-    expect(hrefs.length).toBe(9);
+    expect(hrefs.length).toBe(7);
     for (const href of hrefs) expect(href.searchParams.get('snapshotId'), href.href).toBe(meta.snapshotId);
     expect(hrefs.find(href => href.pathname === '/kandidat')!.searchParams.has('from')).toBe(false);
     expect(hrefs.find(href => href.pathname === '/rekrutmen')!.searchParams.get('from')).toBe(filters.from);
